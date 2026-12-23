@@ -61,7 +61,7 @@ public enum PagePDFExporter {
                    !drawing.strokes.isEmpty {
                     var inkImage: UIImage?
                     lightTraits.performAsCurrent {
-                        inkImage = drawing.image(from: pageBounds, scale: 2.0)
+                        inkImage = drawing.withAdaptiveMonochromeInk().image(from: pageBounds, scale: 2.0)
                     }
                     inkImage?.draw(in: pageBounds)
                 }
@@ -150,6 +150,10 @@ public enum PagePDFExporter {
                 }
 
             case .table(let table):
+                // Table geometry below is drawn from a top-left origin, but
+                // the context is centred on the object; shift into localRect
+                // so the table lands where it appears on the page.
+                cgContext.translateBy(x: localRect.minX, y: localRect.minY)
                 let w = object.width
                 let h = object.height
                 let colWidths = object.tableColumnWidths()
@@ -237,6 +241,8 @@ public enum PagePDFExporter {
                 }
 
             case .pageLink(_, _, _, let fallbackTitle):
+                // Same centred-context shift as the table case above.
+                cgContext.translateBy(x: localRect.minX, y: localRect.minY)
                 let cardRect = CGRect(x: 0, y: 0, width: object.width, height: object.height)
                 let cardPath = CGPath(roundedRect: cardRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
                 cgContext.setFillColor(UIColor.secondarySystemBackground.cgColor)

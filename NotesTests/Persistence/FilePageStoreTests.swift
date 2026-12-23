@@ -176,4 +176,68 @@ struct FilePageStoreTests {
         #expect(restored == [notebook])
         #expect(restored.first?.sections.first?.pages.first?.objects.first == textBox)
     }
+
+    @Test("Corrupt shape library is preserved and save/delete refuse to overwrite it")
+    func corruptShapeLibraryIsNotOverwritten() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = FilePageStore(baseDirectoryURL: dir)
+        let notebookID = UUID()
+        let item = ShapeLibraryItem(
+            notebookID: notebookID,
+            label: "Diamond",
+            strokeDrawingData: Data([0x01]),
+            sourceBoundsWidth: 100,
+            sourceBoundsHeight: 80
+        )
+        try store.saveShapeLibraryItem(item, previewPNGData: Data([0x89]))
+
+        // Corrupt the library file on disk.
+        let libraryDir = dir.appendingPathComponent("ShapeLibrary", isDirectory: true)
+        let libraryFile = libraryDir.appendingPathComponent("\(notebookID.uuidString).json")
+        let corruptBytes = Data("{ not json".utf8)
+        try corruptBytes.write(to: libraryFile)
+
+        let newItem = ShapeLibraryItem(
+            notebookID: notebookID,
+            label: "Box",
+            strokeDrawingData: Data([0x02]),
+            sourceBoundsWidth: 50,
+            sourceBoundsHeight: 50
+        )
+        #expect(throws: PageStoreError.self) {
+            try store.saveShapeLibraryItem(newItem, previewPNGData: Data([0x89]))
+        }
+        #expect(throws: PageStoreError.self) {
+            try store.deleteShapeLibraryItem(id: item.id, notebookID: notebookID)
+        }
+
+        // Original corrupt file untouched, and a preserved copy exists.
+        #expect(try Data(contentsOf: libraryFile) == corruptBytes)
+        let files = try FileManager.default.contentsOfDirectory(atPath: libraryDir.path)
+        #expect(files.contains { $0.contains(".corrupt-") })
+        // Preview of the existing item was not deleted either.
+        #expect(try store.loadShapeLibraryPreview(for: item.id) != nil)
+    }
+
+    @Test("Corrupt notebooks.json falls back to the last known-good backup")
+    func corruptNotebooksFallsBackToBackup() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = FilePageStore(baseDirectoryURL: dir)
+        let first = Notebook(title: "First", defaultPaperType: .lined, sections: [])
+        let second = Notebook(title: "Second", defaultPaperType: .blank, sections: [])
+        try store.saveNotebooks([first])
+        // Second save backs up the first version before overwriting.
+        try store.saveNotebooks([first, second])
+        #expect(try store.loadNotebooks().count == 2)
+
+        let mainFile = dir.appendingPathComponent("notebooks.json")
+        try Data("garbage".utf8).write(to: mainFile)
+
+        let recovered = try store.loadNotebooks()
+        #expect(recovered == [first])
+    }
 }

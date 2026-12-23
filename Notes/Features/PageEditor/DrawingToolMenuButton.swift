@@ -11,6 +11,7 @@
 //  Dependencies: SwiftUI, UIKit, Domain (DrawingToolState, InkColorPreset), DesignSystem (Theme).
 //
 
+import PencilKit
 import SwiftUI
 import UIKit
 
@@ -65,15 +66,22 @@ extension InkColorPreset {
         }
     }
 
-    public func uiColor(opacity: CGFloat) -> UIColor {
+    /// Resolves the preset to a concrete colour for non-PencilKit rendering
+    /// (shapes, tables, text, PDF export) in the given colour scheme.
+    /// The monochrome presets are adaptive: `.black` is near-black on light
+    /// paper and near-white on dark paper, and `.white` is the inverse.
+    /// Defaults to `.light`, which is what PDF export (white page) needs.
+    public func uiColor(opacity: CGFloat, colorScheme: ColorScheme = .light) -> UIColor {
         let base: UIColor
         switch self {
         case .black:
-            // Fixed near-black RGB so PencilKit does not auto-invert it to white in dark mode
-            base = UIColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1.0)
+            base = colorScheme == .dark
+                ? UIColor(red: 0.98, green: 0.98, blue: 0.98, alpha: 1.0)
+                : UIColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1.0)
         case .white:
-            // Fixed near-white RGB so PencilKit does not auto-invert it to black in dark mode
-            base = UIColor(red: 0.98, green: 0.98, blue: 0.98, alpha: 1.0)
+            base = colorScheme == .dark
+                ? UIColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1.0)
+                : UIColor(red: 0.98, green: 0.98, blue: 0.98, alpha: 1.0)
         case .blue: base = .systemBlue
         case .red: base = .systemRed
         case .green: base = .systemGreen
@@ -82,6 +90,61 @@ extension InkColorPreset {
         case .yellow: base = .systemYellow
         }
         return base.withAlphaComponent(opacity)
+    }
+
+    /// Colour to hand to PencilKit (`PKInkingTool` / `PKInk`).
+    /// PencilKit automatically inverts *exact* black and white ink between
+    /// Light and Dark Mode, so the adaptive monochrome presets must use
+    /// `UIColor.black` / `UIColor.white` — a near-black such as RGB 0.08 is
+    /// treated as a fixed colour and stays near-invisible on dark paper.
+    public func pencilKitInkColor(opacity: CGFloat) -> UIColor {
+        switch self {
+        case .black: return UIColor.black.withAlphaComponent(opacity)
+        case .white: return UIColor.white.withAlphaComponent(opacity)
+        default: return uiColor(opacity: opacity)
+        }
+    }
+
+    /// Maps a stored stroke colour to PencilKit's adaptive monochrome ink.
+    /// Strokes saved by older versions used fixed near-black (0.08) /
+    /// near-white (0.98), which PencilKit does not invert; snapping those
+    /// to exact black/white restores Dark Mode legibility. Chromatic and
+    /// mid-tone colours are returned unchanged.
+    public static func adaptivePencilKitColor(for color: UIColor) -> UIColor {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 1
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
+            return color
+        }
+        let spread = max(red, green, blue) - min(red, green, blue)
+        guard spread <= 0.02 else { return color }
+        if max(red, green, blue) <= 0.15 {
+            return UIColor.black.withAlphaComponent(alpha)
+        }
+        if min(red, green, blue) >= 0.85 {
+            return UIColor.white.withAlphaComponent(alpha)
+        }
+        return color
+    }
+}
+
+extension PKDrawing {
+    /// Copy with legacy near-black/near-white stroke colours snapped to
+    /// exact black/white so PencilKit inverts them in Dark Mode.
+    /// Returns `self` unchanged when no stroke needs snapping.
+    public func withAdaptiveMonochromeInk() -> PKDrawing {
+        var changed = false
+        let mapped = strokes.map { stroke -> PKStroke in
+            let adapted = InkColorPreset.adaptivePencilKitColor(for: stroke.ink.color)
+            guard adapted != stroke.ink.color else { return stroke }
+            changed = true
+            var copy = stroke
+            copy.ink = PKInk(stroke.ink.inkType, color: adapted)
+            return copy
+        }
+        return changed ? PKDrawing(strokes: mapped) : self
     }
 }
 

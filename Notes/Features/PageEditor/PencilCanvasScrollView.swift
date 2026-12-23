@@ -528,7 +528,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 for idx in selection.strokeIndices where idx < updatedStrokes.count {
                     let oldStroke = updatedStrokes[idx]
                     let alpha = oldStroke.ink.color.cgColor.alpha
-                    let newColor = preset.uiColor(opacity: alpha)
+                    let newColor = preset.pencilKitInkColor(opacity: alpha)
                     var copy = oldStroke
                     copy.ink = PKInk(oldStroke.ink.inkType, color: newColor)
                     updatedStrokes[idx] = copy
@@ -800,10 +800,10 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 let pkTool: PKTool
                 switch state.activeTool {
                 case .pen:
-                    let color = state.penColor.uiColor(opacity: state.penOpacity)
+                    let color = state.penColor.pencilKitInkColor(opacity: state.penOpacity)
                     pkTool = PKInkingTool(.monoline, color: color, width: state.penWidth)
                 case .highlighter:
-                    let color = state.highlighterColor.uiColor(opacity: state.highlighterOpacity)
+                    let color = state.highlighterColor.pencilKitInkColor(opacity: state.highlighterOpacity)
                     pkTool = PKInkingTool(.marker, color: color, width: state.highlighterWidth)
                 case .eraser:
                     switch state.eraserMode {
@@ -938,8 +938,12 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             previousObjectsSnapshot = objects
 
             if let data, let decoded = try? PKDrawing(data: data) {
-                canvasView.drawing = decoded
-                previousDrawingSnapshot = decoded
+                // Snap legacy near-black/near-white ink to exact black/white
+                // so PencilKit inverts it in Dark Mode instead of leaving it
+                // near-invisible on dark paper.
+                let adapted = decoded.withAdaptiveMonochromeInk()
+                canvasView.drawing = adapted
+                previousDrawingSnapshot = adapted
             } else {
                 let empty = PKDrawing()
                 canvasView.drawing = empty

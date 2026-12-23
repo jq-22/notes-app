@@ -130,6 +130,53 @@ struct PagePDFExporterTests {
         #expect(document.pageCount == 1)
     }
 
+
+    @Test("Table and page-link export at their page frame, not offset by half their size")
+    func tableAndPageLinkExportAtFramePosition() throws {
+        let table = PageObject(
+            frame: CGRect(x: 60, y: 80, width: 200, height: 120),
+            rotation: 0,
+            kind: .table(TableProperties(rowCount: 2, columnCount: 2, strokeColor: .black))
+        )
+        let link = PageObject(
+            frame: CGRect(x: 60, y: 300, width: 200, height: 60),
+            rotation: 0,
+            kind: .pageLink(
+                targetPageID: UUID(),
+                targetSectionID: UUID(),
+                targetNotebookID: UUID(),
+                fallbackTitle: "Linked Page"
+            )
+        )
+        let page = Page(title: "Positions", objects: [table, link])
+        let pdfURL = try PagePDFExporter.exportPDF(
+            pages: [ExportablePageInput(page: page, effectivePaperType: .blank, drawingData: nil)],
+            fileNameTitle: "Positions-PDF-Test-\(UUID().uuidString)"
+        )
+        defer { try? FileManager.default.removeItem(at: pdfURL) }
+
+        let document = try #require(PDFDocument(url: pdfURL))
+        let pdfPage = try #require(document.page(at: 0))
+        let renderer = UIGraphicsImageRenderer(size: PageGeometry.a4Size)
+        let image = renderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: PageGeometry.a4Size))
+            ctx.cgContext.saveGState()
+            ctx.cgContext.translateBy(x: 0, y: PageGeometry.a4Height)
+            ctx.cgContext.scaleBy(x: 1, y: -1)
+            pdfPage.draw(with: .mediaBox, to: ctx.cgContext)
+            ctx.cgContext.restoreGState()
+        }
+
+        // Table border at its frame's top-left corner region...
+        #expect(hasNonWhitePixel(in: image, around: CGPoint(x: 62, y: 82), radius: 4))
+        // ...and nothing where the old half-size offset would have put it.
+        #expect(!hasNonWhitePixel(in: image, around: CGPoint(x: 340, y: 240), radius: 6))
+        // Page-link card fill at its frame...
+        #expect(hasNonWhitePixel(in: image, around: CGPoint(x: 70, y: 310), radius: 4))
+        #expect(!hasNonWhitePixel(in: image, around: CGPoint(x: 340, y: 380), radius: 6))
+    }
+
     private func hasNonWhitePixel(in image: UIImage, around center: CGPoint, radius: Int) -> Bool {
         guard let cgImage = image.cgImage,
               let dataProvider = cgImage.dataProvider,

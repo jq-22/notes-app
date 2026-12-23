@@ -12,6 +12,7 @@
 import CoreGraphics
 import Foundation
 import SwiftUI
+import UIKit
 import Testing
 @testable import Notes
 
@@ -110,5 +111,40 @@ struct DrawingToolStateTests {
         let json = "\"primary\"".data(using: .utf8)!
         let decoded = try JSONDecoder().decode(InkColorPreset.self, from: json)
         #expect(decoded == .black)
+    }
+
+    @Test("Monochrome presets hand PencilKit exact black/white so it inverts them in Dark Mode")
+    func monochromePresetsUseExactPencilKitInk() {
+        func components(_ color: UIColor) -> [CGFloat] {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b, a]
+        }
+        #expect(components(InkColorPreset.black.pencilKitInkColor(opacity: 1)) == [0, 0, 0, 1])
+        #expect(components(InkColorPreset.white.pencilKitInkColor(opacity: 1)) == [1, 1, 1, 1])
+        #expect(components(InkColorPreset.black.pencilKitInkColor(opacity: 0.5))[3] == 0.5)
+
+        // Non-PencilKit rendering resolves per scheme: near-white in Dark Mode.
+        #expect(components(InkColorPreset.black.uiColor(opacity: 1, colorScheme: .dark))[0] > 0.9)
+        #expect(components(InkColorPreset.black.uiColor(opacity: 1, colorScheme: .light))[0] < 0.1)
+        #expect(components(InkColorPreset.white.uiColor(opacity: 1, colorScheme: .dark))[0] < 0.1)
+        #expect(components(InkColorPreset.white.uiColor(opacity: 1, colorScheme: .light))[0] > 0.9)
+    }
+
+    @Test("Legacy near-black/near-white stroke colours snap to adaptive exact black/white")
+    func legacyStrokeColoursSnapToAdaptiveInk() {
+        func red(_ color: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return r
+        }
+        let legacyBlack = UIColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 0.8)
+        #expect(red(InkColorPreset.adaptivePencilKitColor(for: legacyBlack)) == 0)
+        let legacyWhite = UIColor(red: 0.98, green: 0.98, blue: 0.98, alpha: 1)
+        #expect(red(InkColorPreset.adaptivePencilKitColor(for: legacyWhite)) == 1)
+        // Chromatic and mid-tone colours are untouched.
+        #expect(InkColorPreset.adaptivePencilKitColor(for: .systemBlue) == UIColor.systemBlue)
+        let grey = UIColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        #expect(red(InkColorPreset.adaptivePencilKitColor(for: grey)) == 0.5)
     }
 }

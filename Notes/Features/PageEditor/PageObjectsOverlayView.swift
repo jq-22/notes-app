@@ -1701,7 +1701,8 @@ public struct PageObjectContentView: View {
                 drawingData: drawingData,
                 sourceSize: CGSize(width: sourceW, height: sourceH),
                 targetSize: CGSize(width: object.width, height: object.height),
-                tintOverride: tintOverride
+                tintOverride: tintOverride,
+                colorScheme: colorScheme
             ) {
                 Image(uiImage: image)
                     .resizable()
@@ -1739,24 +1740,32 @@ public struct PageObjectContentView: View {
         drawingData: Data,
         sourceSize: CGSize,
         targetSize: CGSize,
-        tintOverride: InkColorPreset?
+        tintOverride: InkColorPreset?,
+        colorScheme: ColorScheme = .light
     ) -> UIImage? {
         guard var drawing = try? PKDrawing(data: drawingData), !drawing.strokes.isEmpty else {
             return nil
         }
         if let tintOverride {
-            let newColor = tintOverride.uiColor(opacity: 1.0)
+            // Exact black/white so PencilKit inverts the tint in Dark Mode.
+            let newColor = tintOverride.pencilKitInkColor(opacity: 1.0)
             let tintedStrokes = drawing.strokes.map { stroke -> PKStroke in
                 var copy = stroke
                 copy.ink = PKInk(stroke.ink.inkType, color: newColor.withAlphaComponent(stroke.ink.color.cgColor.alpha))
                 return copy
             }
             drawing = PKDrawing(strokes: tintedStrokes)
+        } else {
+            drawing = drawing.withAdaptiveMonochromeInk()
         }
         let bounds = drawing.bounds.isNull || drawing.bounds.isEmpty
             ? CGRect(origin: .zero, size: sourceSize)
             : drawing.bounds.insetBy(dx: -4, dy: -4)
-        let traitCollection = UITraitCollection(userInterfaceStyle: .light)
+        // Render in the scheme the image will be shown in (PDF export keeps
+        // the .light default for its white page) so adaptive ink inverts.
+        let traitCollection = UITraitCollection(
+            userInterfaceStyle: colorScheme == .dark ? .dark : .light
+        )
         var rendered: UIImage?
         traitCollection.performAsCurrent {
             rendered = drawing.image(from: bounds, scale: 2.0)

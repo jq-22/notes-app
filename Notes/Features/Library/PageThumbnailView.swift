@@ -46,10 +46,14 @@ public struct PageThumbnailView: View {
               !drawing.strokes.isEmpty else {
             return nil
         }
-        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        // Render in the current scheme so adaptive black/white ink stays
+        // legible on the dark-mode paper background.
+        let traits = UITraitCollection(
+            userInterfaceStyle: colorScheme == .dark ? .dark : .light
+        )
         var image: UIImage?
-        lightTraits.performAsCurrent {
-            image = drawing.image(
+        traits.performAsCurrent {
+            image = drawing.withAdaptiveMonochromeInk().image(
                 from: CGRect(origin: .zero, size: PageGeometry.a4Size),
                 scale: max(displayScale, 1.0) * (Theme.Thumbnail.width / PageGeometry.a4Width)
             )
