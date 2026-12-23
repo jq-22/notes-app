@@ -4,8 +4,8 @@
 //
 //  Responsibility: Stage 1 redesign landing screen — slim monochrome sidebar
 //  (Library / Favourites / Shared / Trash / Settings; no Recents) and a
-//  notebook-cover grid with search and sort (Date Edited default / Date
-//  Created / Alphabetical). Opening a notebook hands back to the existing
+//  notebook-cover grid with icon search and sort (Date edited default /
+//  Date created / A–Z). Opening a notebook hands back to the existing
 //  sections/pages/editor flow in LibraryRootView.
 //  Dependencies: SwiftUI, Domain, DesignSystem, LibraryViewModel.
 //
