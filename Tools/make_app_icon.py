@@ -125,3 +125,4 @@ for name, content in files.items():
     open(os.path.join(OUT, name), "w").write(content)
     print(name, len(content))
 print(f"wordmark width design={total_w:.0f} baseline={baseline:.0f} scale={SCALE}")
+
