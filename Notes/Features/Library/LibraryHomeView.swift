@@ -23,6 +23,8 @@ public struct LibraryHomeView: View {
     @State private var destination: Destination = .library
     @State private var searchText: String = ""
     @State private var isNewNotebookPresented: Bool = false
+    @State private var isSearchExpanded: Bool = false
+    @FocusState private var searchFocused: Bool
 
     private enum Destination: String, CaseIterable, Identifiable {
         case library, favourites, shared, trash, settings
@@ -64,14 +66,18 @@ public struct LibraryHomeView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: Theme.Metrics.sidebarWidth)
+        GeometryReader { geo in
+            // Portrait / narrow widths collapse the sidebar to an icon rail.
+            let isCompact = geo.size.width < 760
+            HStack(spacing: 0) {
+                sidebar(compact: isCompact)
+                    .frame(width: isCompact ? 76 : Theme.Metrics.sidebarWidth)
             Rectangle()
                 .fill(Theme.Ink.hairline)
                 .frame(width: Theme.Metrics.hairlineWidth)
-            mainContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                mainContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .background(Theme.Ink.paper)
         .sheet(isPresented: $isNewNotebookPresented) {
@@ -84,36 +90,38 @@ public struct LibraryHomeView: View {
 
     // MARK: - Sidebar
 
-    private var sidebar: some View {
+    private func sidebar(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Theme.Spacing.xSmall) {
-                Text("Notes")
+                Text(compact ? "N" : "Notes")
                     .font(Theme.Typography.wordmark)
                     .tracking(2)
-                Text("BY JQ")
-                    .font(Theme.Typography.eyebrow)
-                    .tracking(3)
-                    .foregroundStyle(Theme.Ink.secondary)
+                if !compact {
+                    Text("BY JQ")
+                        .font(Theme.Typography.eyebrow)
+                        .tracking(3)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
             }
-            .padding(.horizontal, Theme.Spacing.large)
+            .padding(.horizontal, compact ? Theme.Spacing.medium : Theme.Spacing.large)
             .padding(.top, Theme.Spacing.xLarge)
             .padding(.bottom, Theme.Spacing.large)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Notes by JQ")
 
             ForEach(Destination.allCases.filter { $0 != .settings }) { item in
-                sidebarRow(item)
+                sidebarRow(item, compact: compact)
             }
 
             Spacer()
 
-            sidebarRow(.settings)
+            sidebarRow(.settings, compact: compact)
                 .padding(.bottom, Theme.Spacing.large)
         }
         .background(Theme.Ink.surface.opacity(0.55))
     }
 
-    private func sidebarRow(_ item: Destination) -> some View {
+    private func sidebarRow(_ item: Destination, compact: Bool) -> some View {
         let isSelected = destination == item
         return Button {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
@@ -123,10 +131,12 @@ public struct LibraryHomeView: View {
             HStack(spacing: Theme.Spacing.medium) {
                 Image(systemName: item.systemImage)
                     .frame(width: 22)
-                Text(item.title)
-                    .font(Theme.Typography.sidebarRow)
-                Spacer()
-                if item == .favourites {
+                if !compact {
+                    Text(item.title)
+                        .font(Theme.Typography.sidebarRow)
+                    Spacer()
+                }
+                if item == .favourites && !compact {
                     let count = viewModel.notebooks.filter(\.isFavourite).count
                     if count > 0 {
                         Text("\(count)")
@@ -136,7 +146,7 @@ public struct LibraryHomeView: View {
                 }
             }
             .foregroundStyle(Theme.Ink.primary)
-            .padding(.horizontal, Theme.Spacing.large)
+            .padding(.horizontal, compact ? Theme.Spacing.medium : Theme.Spacing.large)
             .padding(.vertical, Theme.Spacing.small + 2)
             .background(isSelected ? Theme.Ink.primary.opacity(0.10) : Color.clear)
             .overlay(alignment: .leading) {
@@ -199,24 +209,24 @@ public struct LibraryHomeView: View {
 
     private func notebookGrid(title: String, notebooks: [Notebook], emptyTitle: String, emptyMessage: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.medium) {
+            HStack(alignment: .center, spacing: Theme.Spacing.medium) {
+                searchControl
                 Text(title)
                     .font(Theme.Typography.screenTitle)
                 Spacer()
-                searchField
                 sortMenu
                 Button {
                     isNewNotebookPresented = true
                 } label: {
-                    Label("New Notebook", systemImage: "plus")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, Theme.Spacing.medium)
-                        .padding(.vertical, Theme.Spacing.small)
-                        .background(Theme.Ink.filled, in: RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius))
+                    Image(systemName: "plus")
+                        .font(.headline.weight(.semibold))
+                        .frame(width: 40, height: 40)
+                        .background(Theme.Ink.filled, in: Circle())
                         .foregroundStyle(Theme.Ink.onFilled)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("New Notebook")
+                .help("New Notebook")
             }
             .padding(.horizontal, Theme.Spacing.xLarge)
             .padding(.top, Theme.Spacing.xLarge)
@@ -248,32 +258,58 @@ public struct LibraryHomeView: View {
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: Theme.Spacing.small) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Theme.Ink.secondary)
-            TextField("Search", text: $searchText)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .accessibilityLabel("Search notebooks")
-            if !searchText.isEmpty {
+    /// Small search icon at the left of the header line; tap expands it
+    /// into a field, clearing/closing collapses it back to the icon.
+    @ViewBuilder
+    private var searchControl: some View {
+        if isSearchExpanded {
+            HStack(spacing: Theme.Spacing.small) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Theme.Ink.secondary)
+                TextField("Search", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .focused($searchFocused)
+                    .accessibilityLabel("Search notebooks")
                 Button {
                     searchText = ""
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        isSearchExpanded = false
+                    }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Theme.Ink.secondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel("Close search")
             }
+            .padding(.horizontal, Theme.Spacing.medium)
+            .frame(width: 260, height: 40)
+            .overlay(
+                Capsule()
+                    .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+            )
+            .transition(.opacity)
+        } else {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isSearchExpanded = true
+                }
+                searchFocused = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.headline)
+                    .frame(width: 40, height: 40)
+                    .foregroundStyle(Theme.Ink.primary)
+                    .overlay(
+                        Circle()
+                            .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Search notebooks")
+            .help("Search")
         }
-        .padding(.horizontal, Theme.Spacing.medium)
-        .padding(.vertical, Theme.Spacing.small)
-        .frame(width: 240)
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius)
-                .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
-        )
     }
 
     private var sortMenu: some View {
@@ -285,20 +321,17 @@ public struct LibraryHomeView: View {
                 }
             }
         } label: {
-            HStack(spacing: Theme.Spacing.small) {
-                Image(systemName: "arrow.up.arrow.down")
-                Text(sortOrder.displayName)
-                    .font(.subheadline)
-            }
-            .foregroundStyle(Theme.Ink.primary)
-            .padding(.horizontal, Theme.Spacing.medium)
-            .padding(.vertical, Theme.Spacing.small)
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius)
-                    .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
-            )
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.headline)
+                .frame(width: 40, height: 40)
+                .foregroundStyle(Theme.Ink.primary)
+                .overlay(
+                    Circle()
+                        .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+                )
         }
         .accessibilityLabel("Sort notebooks, currently \(sortOrder.displayName)")
+        .help("Sort: \(sortOrder.displayName)")
     }
 
     private var newNotebookTile: some View {
@@ -453,32 +486,26 @@ private struct NotebookCoverView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            coverArt
-                .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .background(Theme.Ink.surface.opacity(0.65))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius)
-                        .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
-                )
-                .overlay(alignment: .topTrailing) {
-                    if notebook.isFavourite {
-                        Image(systemName: "star.fill")
-                            .font(.caption)
-                            .foregroundStyle(Theme.Ink.primary)
-                            .padding(Theme.Spacing.small)
-                    }
+        // No captions below the cover: the name is printed on the front
+        // cover itself (covers become drawable in a later stage).
+        coverArt
+            .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .background(Theme.Ink.surface.opacity(0.65))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius)
+                    .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+            )
+            .overlay(alignment: .topTrailing) {
+                if notebook.isFavourite {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Ink.primary)
+                        .padding(Theme.Spacing.small)
                 }
-            Text(notebook.title)
-                .font(Theme.Typography.coverTitle)
-                .lineLimit(2)
-            Text("\(notebook.sections.count) section\(notebook.sections.count == 1 ? "" : "s") · \(notebook.pageCount) page\(notebook.pageCount == 1 ? "" : "s") · \(notebook.defaultPaperType.displayName)")
-                .font(Theme.Typography.coverMeta)
-                .foregroundStyle(Theme.Ink.secondary)
-        }
-        .contentShape(Rectangle())
+            }
+            .contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -493,13 +520,8 @@ private struct NotebookCoverView: View {
                     .frame(width: max(10, w * 0.07))
                     .frame(maxHeight: .infinity)
                 switch styleIndex {
-                case 0: // Plain: title block lines near top
-                    VStack(alignment: .leading, spacing: 6) {
-                        Capsule().fill(Theme.Ink.primary.opacity(0.75)).frame(width: w * 0.52, height: 5)
-                        Capsule().fill(Theme.Ink.primary.opacity(0.35)).frame(width: w * 0.36, height: 4)
-                    }
-                    .padding(.leading, w * 0.18)
-                    .padding(.top, h * 0.16)
+                case 0: // Plain: printed name only
+                    Color.clear
                 case 1: // Geometric: diagonal cross
                     Path { path in
                         path.move(to: CGPoint(x: w * 0.18, y: h * 0.14))
@@ -517,7 +539,7 @@ private struct NotebookCoverView: View {
                         }
                     }
                     .padding(.leading, w * 0.20)
-                    .padding(.top, h * 0.20)
+                    .padding(.top, h * 0.42)
                 default: // Grid
                     Path { path in
                         let step = w / 6
@@ -536,6 +558,20 @@ private struct NotebookCoverView: View {
                     }
                     .stroke(Theme.Ink.primary.opacity(0.22), lineWidth: 1)
                 }
+                // Name printed on the front cover.
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(notebook.title)
+                        .font(.system(.headline, design: .default).weight(.semibold))
+                        .foregroundStyle(Theme.Ink.primary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    Rectangle()
+                        .fill(Theme.Ink.primary.opacity(0.55))
+                        .frame(width: w * 0.34, height: 1.5)
+                }
+                .padding(.leading, w * 0.18)
+                .padding(.trailing, w * 0.10)
+                .padding(.top, h * 0.10)
             }
         }
     }
