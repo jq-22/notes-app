@@ -17,9 +17,9 @@ public enum NotebookSortOrder: String, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .dateEdited: return "Date Edited"
-        case .dateCreated: return "Date Created"
-        case .alphabetical: return "Alphabetical"
+        case .dateEdited: return "Date edited"
+        case .dateCreated: return "Date created"
+        case .alphabetical: return "A–Z"
         }
     }
 

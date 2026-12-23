@@ -136,14 +136,6 @@ public struct LibraryHomeView: View {
                         .font(Theme.Typography.sidebarRow)
                     Spacer()
                 }
-                if item == .favourites && !compact {
-                    let count = viewModel.notebooks.filter(\.isFavourite).count
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(Theme.Typography.coverMeta)
-                            .foregroundStyle(Theme.Ink.secondary)
-                    }
-                }
             }
             .foregroundStyle(Theme.Ink.primary)
             .padding(.horizontal, compact ? Theme.Spacing.medium : Theme.Spacing.large)
@@ -173,26 +165,26 @@ public struct LibraryHomeView: View {
                 title: "All Notebooks",
                 notebooks: filtered(viewModel.notebooks),
                 emptyTitle: "No Notebooks Yet",
-                emptyMessage: "Create your first notebook for a module or project."
+                emptyMessage: "Tap + to create one."
             )
         case .favourites:
             notebookGrid(
                 title: "Favourites",
                 notebooks: filtered(viewModel.notebooks.filter(\.isFavourite)),
                 emptyTitle: "No Favourites",
-                emptyMessage: "Long-press a notebook cover and choose Favourite to keep it here."
+                emptyMessage: "Long-press a cover to favourite it."
             )
         case .shared:
             placeholder(
                 title: "Shared",
                 systemImage: "person.2",
-                message: "Sharing isn't part of the app yet. It arrives with accounts, which come last — your notebooks stay on this iPad until then."
+                message: "Coming later."
             )
         case .trash:
             placeholder(
                 title: "Trash",
                 systemImage: "trash",
-                message: "Deleted notebooks are removed straight away for now. A trash with restore is planned; until then, deleting asks for confirmation first."
+                message: "Coming later."
             )
         case .settings:
             settings
@@ -314,7 +306,7 @@ public struct LibraryHomeView: View {
 
     private var sortMenu: some View {
         Menu {
-            Picker("Sort By", selection: $sortOrderRaw) {
+            Picker("Sort", selection: $sortOrderRaw) {
                 ForEach(NotebookSortOrder.allCases) { order in
                     Label(order.displayName, systemImage: order.systemImageName)
                         .tag(order.rawValue)
@@ -455,12 +447,9 @@ public struct LibraryHomeView: View {
             Form {
                 Section("Writing") {
                     Toggle("Scribble to Erase", isOn: $viewModel.isScribbleToEraseEnabled)
-                    Text("Tool size presets — three per writing tool and the rubber, editable here — arrive with the editor redesign (Stage 2).")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.Ink.secondary)
                 }
                 Section("Library") {
-                    Picker("Sort Notebooks By", selection: $sortOrderRaw) {
+                    Picker("Sort", selection: $sortOrderRaw) {
                         ForEach(NotebookSortOrder.allCases) { order in
                             Text(order.displayName).tag(order.rawValue)
                         }
