@@ -8,7 +8,8 @@
 //  to skip, or because the app was backgrounded mid-animation — it can
 //  never present again. Returning from the background therefore goes
 //  straight to the library; only a fresh process (cold launch) shows
-//  the animation again.
+//  the animation again. There is deliberately no way to
+//  re-present it within the same process.
 //
 
 import Foundation
