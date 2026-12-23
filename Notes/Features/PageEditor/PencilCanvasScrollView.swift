@@ -5,10 +5,11 @@
 //  Responsibility: UIKit wrapper (`UIViewRepresentable`) hosting an A4 portrait `PKCanvasView` (595 x 842 pt) inside a zoomable/pannable `UIScrollView`.
 //  Design notes:
 //    - Paper background (`PaperBackgroundView` via `UIHostingController`) sits behind the transparent `PKCanvasView` inside the same zoom container view so paper and ink zoom together, while paper is never drawn into `PKDrawing`.
-//    - Default Fit-to-Screen & Snap-to-Width:
-//      * On initial layout and orientation/sidebar resize, sizes the page to fill the iPad viewport (`PageGeometry.defaultInitialZoomScale`) instead of leaving it at a tiny 1.0x box.
-//      * When pinching near the Fit-to-Width scale (`±8%`), snaps cleanly to `fitWidthZoomScale` in both Portrait and Landscape.
-//      * Double-tap toggles between Fit-to-Width and Fit-Whole-Page.
+//    - Exact Fit-to-Width Minimum Zoom:
+//      * Minimum zoom maps the A4 page width exactly to the available editor viewport width (`PageGeometry.exactFitWidthZoomScale`), recomputed on rotation, orientation change, and Split View / sidebar resize so the page can never be zoomed out smaller than fit-width.
+//      * Zooming in beyond fit-width remains allowed up to `maximumZoomScale`.
+//      * On rotation/resize, preserves fit-width if tracking fit-width, or preserves the current zoom scale (clamped to >= new fit-width) and keeps the viewport centre anchored in page coordinates.
+//      * Double-tap resets zoom to exact fit-width when zoomed in.
 //    - Swipe Page Turning at Any Zoom + Slide Animation:
 //      * Swiping left/right turns pages not only at base zoom, but also at any zoom level whenever the page fits horizontally (such as Fit-to-Width) or is scrolled to its left/right edge.
 //      * Plays a smooth horizontal page-slide transition (`CATransition` `.push`) when moving to the next or previous page.
@@ -311,6 +312,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         private var lastHandledRedoTriggerCount: Int = 0
         private var hasAppliedInitialZoom = false
         private var isTrackingFitWidth = true
+        private var lastViewportSize: CGSize?
         private var pendingTransitionSubtype: CATransitionSubtype?
         private var dragStartWasAtLeftEdge = false
         private var dragStartWasAtRightEdge = false
@@ -733,26 +735,57 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             notifyUndoState(for: canvasView)
         }
 
-        // MARK: - Viewport Sizing & Snap-to-Width
+        // MARK: - Viewport Sizing & Exact Fit-to-Width
 
         func handleViewportSizeChanged(_ viewportSize: CGSize) {
             guard let scrollView, viewportSize.width > 100, viewportSize.height > 100 else { return }
 
-            let fitPage = PageGeometry.fitWholePageZoomScale(forViewportSize: viewportSize)
-            scrollView.minimumZoomScale = min(0.85, fitPage)
+            let bounds = PageGeometry.resolvedZoomBounds(
+                forViewportWidth: viewportSize.width,
+                maximumZoomScale: PencilCanvasScrollView.maximumZoomScale
+            )
+            scrollView.minimumZoomScale = bounds.min
+            scrollView.maximumZoomScale = bounds.max
 
             if !hasAppliedInitialZoom {
                 hasAppliedInitialZoom = true
                 isTrackingFitWidth = true
-                let initialScale = PageGeometry.defaultInitialZoomScale(forViewportSize: viewportSize)
-                applyZoomScaleAndScrollToTop(initialScale, on: scrollView, animated: false)
-            } else if isTrackingFitWidth {
-                let targetScale = PageGeometry.defaultInitialZoomScale(forViewportSize: viewportSize)
-                if abs(scrollView.zoomScale - targetScale) > 0.01 {
-                    scrollView.setZoomScale(targetScale, animated: true)
-                    scrollView.centerPageContainer()
-                }
+                lastViewportSize = viewportSize
+                applyZoomScaleAndScrollToTop(bounds.min, on: scrollView, animated: false)
+                return
             }
+
+            let previousSize = lastViewportSize ?? viewportSize
+            let previousZoom = max(scrollView.zoomScale, 0.0001)
+            let previousCenterInPage = CGPoint(
+                x: (scrollView.contentOffset.x + previousSize.width * 0.5) / previousZoom,
+                y: (scrollView.contentOffset.y + previousSize.height * 0.5) / previousZoom
+            )
+            let previousFitWidth = PageGeometry.exactFitWidthZoomScale(forViewportWidth: previousSize.width)
+            let targetScale = PageGeometry.zoomScaleAfterViewportResize(
+                previousZoomScale: previousZoom,
+                previousFitWidthScale: previousFitWidth,
+                newFitWidthScale: bounds.min,
+                wasAtFitWidth: isTrackingFitWidth,
+                maximumZoomScale: bounds.max
+            )
+
+            let fitTolerance = max(0.02, bounds.min * 0.02)
+            isTrackingFitWidth = abs(targetScale - bounds.min) <= fitTolerance
+            lastViewportSize = viewportSize
+
+            scrollView.setZoomScale(targetScale, animated: false)
+            scrollView.centerPageContainer()
+
+            let preservedOffset = PageGeometry.contentOffsetForPreservedCenter(
+                previousCenterInPage: previousCenterInPage,
+                newZoomScale: targetScale,
+                newViewportSize: viewportSize,
+                horizontalInset: scrollView.contentInset.left,
+                verticalInset: scrollView.contentInset.top
+            )
+            scrollView.setContentOffset(preservedOffset, animated: false)
+            updatePaperRenderScale(for: targetScale, in: scrollView)
         }
 
         private func applyZoomScaleAndScrollToTop(_ scale: CGFloat, on scrollView: CenteringScrollView, animated: Bool) {
@@ -984,21 +1017,18 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         public func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             let viewportWidth = scrollView.bounds.width
-            let fitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: viewportWidth)
+            let fitWidth = PageGeometry.exactFitWidthZoomScale(forViewportWidth: viewportWidth)
             let snapped = PageGeometry.snappedZoomScale(scale, fitWidthScale: fitWidth)
+            let clamped = min(max(snapped, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
+            let fitTolerance = max(0.02, fitWidth * 0.02)
 
-            let finalScale: CGFloat
-            if abs(snapped - scale) > 0.001 {
-                finalScale = snapped
-                isTrackingFitWidth = true
-                scrollView.setZoomScale(snapped, animated: true)
+            if abs(clamped - scale) > 0.001 {
+                scrollView.setZoomScale(clamped, animated: true)
                 (scrollView as? CenteringScrollView)?.centerPageContainer()
-            } else {
-                finalScale = scale
-                isTrackingFitWidth = abs(scale - fitWidth) < 0.02
             }
+            isTrackingFitWidth = abs(clamped - fitWidth) <= fitTolerance
 
-            updatePaperRenderScale(for: finalScale, in: scrollView)
+            updatePaperRenderScale(for: clamped, in: scrollView)
             if parent.toolState.isRulerActive {
                 adjustRulerScaleIfNeeded()
             }
@@ -1006,21 +1036,13 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
             guard let scrollView else { return }
-            let fitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: scrollView.bounds.width)
-            let fitPage = PageGeometry.fitWholePageZoomScale(forViewportSize: scrollView.bounds.size)
-
-            if abs(scrollView.zoomScale - fitWidth) > 0.06 {
-                // Snap to Fit-Width
+            let fitWidth = PageGeometry.exactFitWidthZoomScale(forViewportWidth: scrollView.bounds.width)
+            if scrollView.zoomScale > fitWidth + 0.06 {
+                // Reset back to exact Fit-Width
                 isTrackingFitWidth = true
                 scrollView.setZoomScale(fitWidth, animated: true)
                 scrollView.centerPageContainer()
                 updatePaperRenderScale(for: fitWidth, in: scrollView)
-            } else {
-                // Toggle down to Fit-Whole-Page
-                isTrackingFitWidth = false
-                scrollView.setZoomScale(fitPage, animated: true)
-                scrollView.centerPageContainer()
-                updatePaperRenderScale(for: fitPage, in: scrollView)
             }
         }
 
@@ -1127,10 +1149,9 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         private func horizontalEdgeStates(in scrollView: UIScrollView) -> (atLeftEdge: Bool, atRightEdge: Bool) {
             let scaledPageWidth = PageGeometry.a4Width * scrollView.zoomScale
-            let fitWidthMax = scrollView.bounds.width - (PageGeometry.viewportPadding * 1.5)
 
-            // If the page fits horizontally (including Fit-to-Width mode), it is simultaneously at both horizontal edges
-            if scaledPageWidth <= fitWidthMax + 8.0 {
+            // If the page fits horizontally (including exact Fit-to-Width mode), it is simultaneously at both horizontal edges
+            if scaledPageWidth <= scrollView.bounds.width + 8.0 {
                 return (true, true)
             }
 
@@ -1288,7 +1309,7 @@ final class CenteringScrollView: UIScrollView {
         let boundsSize = bounds.size
         let frameToCenter = pageContainerView.frame
 
-        let horizontalInset = max(workspaceMargin, (boundsSize.width - frameToCenter.width) * 0.5)
+        let horizontalInset = max(0, (boundsSize.width - frameToCenter.width) * 0.5)
         let verticalInset = max(workspaceMargin, (boundsSize.height - frameToCenter.height) * 0.5)
 
         contentInset = UIEdgeInsets(

@@ -87,6 +87,67 @@ public enum PageGeometry {
         }
     }
 
+    /// Computes the exact zoom scale that maps `pageWidth` directly to `viewportWidth` (no horizontal margin).
+    public static func exactFitWidthZoomScale(forViewportWidth viewportWidth: CGFloat, pageWidth: CGFloat = a4Width) -> CGFloat {
+        guard viewportWidth.isFinite, viewportWidth > 0, pageWidth.isFinite, pageWidth > 0 else { return 1.0 }
+        return viewportWidth / pageWidth
+    }
+
+    /// Computes valid `(min, max)` zoom bounds so minimum zoom is always exact fit-width and maximum is at least `min`.
+    public static func resolvedZoomBounds(
+        forViewportWidth viewportWidth: CGFloat,
+        maximumZoomScale: CGFloat = 5.0,
+        pageWidth: CGFloat = a4Width
+    ) -> (min: CGFloat, max: CGFloat) {
+        let minScale = exactFitWidthZoomScale(forViewportWidth: viewportWidth, pageWidth: pageWidth)
+        let maxScale = max(maximumZoomScale, minScale)
+        return (min: minScale, max: maxScale)
+    }
+
+    /// Computes the zoom scale to use after a viewport resize / rotation / orientation change.
+    /// - If the user was at fit-width, stays locked to `newFitWidthScale`.
+    /// - Otherwise, preserves the current zoom scale clamped into `[newFitWidthScale, effectiveMax]`.
+    public static func zoomScaleAfterViewportResize(
+        previousZoomScale: CGFloat,
+        previousFitWidthScale: CGFloat,
+        newFitWidthScale: CGFloat,
+        wasAtFitWidth: Bool,
+        maximumZoomScale: CGFloat = 5.0
+    ) -> CGFloat {
+        let effectiveMax = max(maximumZoomScale, newFitWidthScale)
+        if wasAtFitWidth {
+            return newFitWidthScale
+        }
+        let fitTolerance = max(0.02, previousFitWidthScale * 0.02)
+        if previousZoomScale <= previousFitWidthScale + fitTolerance {
+            return newFitWidthScale
+        }
+        return min(max(previousZoomScale, newFitWidthScale), effectiveMax)
+    }
+
+    /// Computes a clamped `contentOffset` that keeps `previousCenterInPage` centered in the resized viewport.
+    public static func contentOffsetForPreservedCenter(
+        previousCenterInPage: CGPoint,
+        newZoomScale: CGFloat,
+        newViewportSize: CGSize,
+        horizontalInset: CGFloat,
+        verticalInset: CGFloat,
+        pageSize: CGSize = a4Size
+    ) -> CGPoint {
+        let scaledWidth = pageSize.width * newZoomScale
+        let scaledHeight = pageSize.height * newZoomScale
+        let minX = -horizontalInset
+        let minY = -verticalInset
+        let maxX = max(minX, scaledWidth - newViewportSize.width + horizontalInset)
+        let maxY = max(minY, scaledHeight - newViewportSize.height + verticalInset)
+        let rawX = previousCenterInPage.x * newZoomScale - newViewportSize.width * 0.5
+        let rawY = previousCenterInPage.y * newZoomScale - newViewportSize.height * 0.5
+        return CGPoint(
+            x: min(max(rawX, minX), maxX),
+            y: min(max(rawY, minY), maxY)
+        )
+    }
+
     /// If `zoomScale` is within `fitWidthSnapRelativeTolerance` (±8%) of `fitWidthScale`, returns `fitWidthScale`; otherwise returns `zoomScale`.
     public static func snappedZoomScale(_ zoomScale: CGFloat, fitWidthScale: CGFloat) -> CGFloat {
         guard fitWidthScale > 0 else { return zoomScale }

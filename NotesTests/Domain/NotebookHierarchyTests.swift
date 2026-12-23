@@ -142,4 +142,102 @@ struct NotebookHierarchyTests {
             #expect(UIImage(systemName: paper.systemImageName) != nil)
         }
     }
+
+    @Test("Exact fit-width zoom maps page width directly to viewport width across portrait, landscape, resize, and invalid inputs")
+    func exactFitWidthZoomScaleAcrossSizes() {
+        let testWidths: [CGFloat] = [200, 320, 768, 1024, 1366, 2048]
+        for width in testWidths {
+            let scale = PageGeometry.exactFitWidthZoomScale(forViewportWidth: width)
+            #expect(abs(scale * PageGeometry.a4Width - width) < 0.0001)
+        }
+
+        // Degenerate / non-finite widths safely fall back to 1.0
+        #expect(PageGeometry.exactFitWidthZoomScale(forViewportWidth: 0) == 1.0)
+        #expect(PageGeometry.exactFitWidthZoomScale(forViewportWidth: -500) == 1.0)
+        #expect(PageGeometry.exactFitWidthZoomScale(forViewportWidth: .nan) == 1.0)
+        #expect(PageGeometry.exactFitWidthZoomScale(forViewportWidth: .infinity) == 1.0)
+
+        // Resolved zoom bounds guarantee max >= min even for ultra-wide displays
+        let normalBounds = PageGeometry.resolvedZoomBounds(forViewportWidth: 1024, maximumZoomScale: 5.0)
+        #expect(abs(normalBounds.min - (1024.0 / PageGeometry.a4Width)) < 0.0001)
+        #expect(normalBounds.max == 5.0)
+
+        let ultraWideBounds = PageGeometry.resolvedZoomBounds(forViewportWidth: 3500, maximumZoomScale: 5.0)
+        #expect(abs(ultraWideBounds.min - (3500.0 / PageGeometry.a4Width)) < 0.0001)
+        #expect(ultraWideBounds.max == ultraWideBounds.min)
+    }
+
+    @Test("Viewport resize preserves fit-width or clamps zoomed scale and preserves page center")
+    func zoomScaleAndCenterPreservationOnResize() {
+        let portraitSize = CGSize(width: 1024, height: 1366)
+        let landscapeSize = CGSize(width: 1366, height: 1024)
+        let splitSize = CGSize(width: 500, height: 1024)
+
+        let portraitFit = PageGeometry.exactFitWidthZoomScale(forViewportWidth: portraitSize.width)
+        let landscapeFit = PageGeometry.exactFitWidthZoomScale(forViewportWidth: landscapeSize.width)
+        let splitFit = PageGeometry.exactFitWidthZoomScale(forViewportWidth: splitSize.width)
+
+        // 1. Tracking fit-width follows viewport width across rotation and Split View resize
+        #expect(
+            PageGeometry.zoomScaleAfterViewportResize(
+                previousZoomScale: portraitFit,
+                previousFitWidthScale: portraitFit,
+                newFitWidthScale: landscapeFit,
+                wasAtFitWidth: true
+            ) == landscapeFit
+        )
+        #expect(
+            PageGeometry.zoomScaleAfterViewportResize(
+                previousZoomScale: landscapeFit,
+                previousFitWidthScale: landscapeFit,
+                newFitWidthScale: splitFit,
+                wasAtFitWidth: true
+            ) == splitFit
+        )
+
+        // 2. Zoomed in beyond new fit-width preserves zoom scale
+        #expect(
+            PageGeometry.zoomScaleAfterViewportResize(
+                previousZoomScale: 3.0,
+                previousFitWidthScale: portraitFit,
+                newFitWidthScale: landscapeFit,
+                wasAtFitWidth: false
+            ) == 3.0
+        )
+
+        // 3. Zoomed in slightly in portrait clamps up to landscape fit-width so page never shrinks below fit-width
+        #expect(
+            PageGeometry.zoomScaleAfterViewportResize(
+                previousZoomScale: 2.0,
+                previousFitWidthScale: portraitFit,
+                newFitWidthScale: landscapeFit,
+                wasAtFitWidth: false
+            ) == landscapeFit
+        )
+
+        // 4. Preserved center keeps a mid-page focal point centered when zoomed in
+        let centerInPage = CGPoint(x: 300, y: 420)
+        let offset = PageGeometry.contentOffsetForPreservedCenter(
+            previousCenterInPage: centerInPage,
+            newZoomScale: 3.0,
+            newViewportSize: landscapeSize,
+            horizontalInset: 0,
+            verticalInset: PageGeometry.viewportPadding
+        )
+        let resultingCenterX = (offset.x + landscapeSize.width * 0.5) / 3.0
+        let resultingCenterY = (offset.y + landscapeSize.height * 0.5) / 3.0
+        #expect(abs(resultingCenterX - centerInPage.x) < 0.01)
+        #expect(abs(resultingCenterY - centerInPage.y) < 0.01)
+
+        // 5. Center near top-left clamps to valid scroll minimum (-inset)
+        let clampedTop = PageGeometry.contentOffsetForPreservedCenter(
+            previousCenterInPage: CGPoint(x: 10, y: 10),
+            newZoomScale: landscapeFit,
+            newViewportSize: landscapeSize,
+            horizontalInset: 0,
+            verticalInset: PageGeometry.viewportPadding
+        )
+        #expect(clampedTop.x == 0)
+        #expect(clampedTop.y == -PageGeometry.viewportPadding)
+    }
 }
