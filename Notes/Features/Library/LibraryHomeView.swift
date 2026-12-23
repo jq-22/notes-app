@@ -685,4 +685,3 @@ private struct NewNotebookSheet: View {
     }
 }
 
-// Stage 1 library home.
