@@ -308,6 +308,13 @@ public final class LibraryViewModel {
         do {
             try store.saveDrawingData(data, for: pageID)
             drawingRevisionByPageID[pageID, default: 0] += 1
+            // Writing counts as editing for library Date Edited sorting.
+            if let index = notebooks.firstIndex(where: { notebook in
+                notebook.sections.contains { $0.pages.contains { $0.id == pageID } }
+            }) {
+                notebooks[index].updatedAt = Date()
+                try? store.saveNotebooks(notebooks)
+            }
         } catch {
             // Retain in pending dictionary so a page's strokes are never lost in memory if disk write fails
             pendingDrawingByPageID[pageID] = data
@@ -357,6 +364,12 @@ public final class LibraryViewModel {
     public func setNotebookDefaultPaperType(id notebookID: UUID, to paperType: PaperType) {
         guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
         notebooks[index].setDefaultPaperType(paperType)
+        saveNow()
+    }
+
+    public func setNotebookFavourite(id notebookID: UUID, isFavourite: Bool) {
+        guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
+        notebooks[index].setFavourite(isFavourite)
         saveNow()
     }
 

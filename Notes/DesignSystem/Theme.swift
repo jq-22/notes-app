@@ -87,6 +87,47 @@ public enum Theme {
         public static let handleIcon = Color.accentColor
     }
 
+    // MARK: - Monochrome Redesign Tokens (Stage 1)
+    /// Strict black-and-white identity: ink on paper in light mode, paper-white on
+    /// black in dark mode. No coloured accent in redesigned surfaces.
+    public enum Ink {
+        /// Primary foreground / ink.
+        public static let primary = Color.primary
+        /// Page / app background.
+        public static let paper = Color(uiColor: .systemBackground)
+        /// Slightly raised surface (sidebar, sheet, popover).
+        public static let surface = Color(uiColor: .secondarySystemBackground)
+        /// Hairline rules and cover outlines.
+        public static let hairline = Color.primary.opacity(0.16)
+        /// Secondary text.
+        public static let secondary = Color.secondary
+        /// Filled primary button background (inverts with appearance).
+        public static let filled = Color.primary
+        /// Text on a filled primary button.
+        public static let onFilled = Color(uiColor: .systemBackground)
+        /// Dashed "new" tile / empty-state outline.
+        public static let dashedOutline = Color.primary.opacity(0.35)
+    }
+
+    public enum Metrics {
+        public static let hairlineWidth: CGFloat = 1
+        public static let sidebarWidth: CGFloat = 248
+        public static let coverCornerRadius: CGFloat = 6
+        public static let sheetCornerRadius: CGFloat = 16
+        public static let controlCornerRadius: CGFloat = 10
+        public static let coverAspectRatio: CGFloat = 0.72 // width / height, notebook-like
+        public static let gridMinimumCoverWidth: CGFloat = 168
+    }
+
+    public enum Typography {
+        public static let wordmark = Font.system(.title3, design: .default).weight(.semibold)
+        public static let eyebrow = Font.caption.weight(.semibold)
+        public static let screenTitle = Font.largeTitle.weight(.semibold)
+        public static let coverTitle = Font.subheadline.weight(.semibold)
+        public static let coverMeta = Font.caption
+        public static let sidebarRow = Font.body
+    }
+
     // MARK: - Elevation & Shadow Tokens
     public enum Shadows {
         public struct ShadowToken: Equatable, Sendable {

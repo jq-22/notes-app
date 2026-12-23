@@ -1,0 +1,661 @@
+//
+//  LibraryHomeView.swift
+//  Notes
+//
+//  Responsibility: Stage 1 redesign landing screen — slim monochrome sidebar
+//  (Library / Favourites / Shared / Trash / Settings; no Recents) and a
+//  notebook-cover grid with search and sort (Date Edited default / Date
+//  Created / Alphabetical). Opening a notebook hands back to the existing
+//  sections/pages/editor flow in LibraryRootView.
+//  Dependencies: SwiftUI, Domain, DesignSystem, LibraryViewModel.
+//
+
+import SwiftUI
+
+public struct LibraryHomeView: View {
+    @Bindable var viewModel: LibraryViewModel
+    var onOpenNotebook: (UUID) -> Void
+    var onRenameNotebook: (Notebook) -> Void
+    var onDeleteNotebook: (Notebook) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("Notes.librarySortOrder") private var sortOrderRaw: String = NotebookSortOrder.dateEdited.rawValue
+    @State private var destination: Destination = .library
+    @State private var searchText: String = ""
+    @State private var isNewNotebookPresented: Bool = false
+
+    private enum Destination: String, CaseIterable, Identifiable {
+        case library, favourites, shared, trash, settings
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .library: return "Library"
+            case .favourites: return "Favourites"
+            case .shared: return "Shared"
+            case .trash: return "Trash"
+            case .settings: return "Settings"
+            }
+        }
+        var systemImage: String {
+            switch self {
+            case .library: return "books.vertical"
+            case .favourites: return "star"
+            case .shared: return "person.2"
+            case .trash: return "trash"
+            case .settings: return "gearshape"
+            }
+        }
+    }
+
+    private var sortOrder: NotebookSortOrder {
+        NotebookSortOrder(rawValue: sortOrderRaw) ?? .dateEdited
+    }
+
+    public init(
+        viewModel: LibraryViewModel,
+        onOpenNotebook: @escaping (UUID) -> Void,
+        onRenameNotebook: @escaping (Notebook) -> Void,
+        onDeleteNotebook: @escaping (Notebook) -> Void
+    ) {
+        self.viewModel = viewModel
+        self.onOpenNotebook = onOpenNotebook
+        self.onRenameNotebook = onRenameNotebook
+        self.onDeleteNotebook = onDeleteNotebook
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: Theme.Metrics.sidebarWidth)
+            Rectangle()
+                .fill(Theme.Ink.hairline)
+                .frame(width: Theme.Metrics.hairlineWidth)
+            mainContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Theme.Ink.paper)
+        .sheet(isPresented: $isNewNotebookPresented) {
+            NewNotebookSheet(viewModel: viewModel) { notebook in
+                isNewNotebookPresented = false
+                onOpenNotebook(notebook.id)
+            }
+        }
+    }
+
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xSmall) {
+                Text("Notes")
+                    .font(Theme.Typography.wordmark)
+                    .tracking(2)
+                Text("BY JQ")
+                    .font(Theme.Typography.eyebrow)
+                    .tracking(3)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+            .padding(.horizontal, Theme.Spacing.large)
+            .padding(.top, Theme.Spacing.xLarge)
+            .padding(.bottom, Theme.Spacing.large)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Notes by JQ")
+
+            ForEach(Destination.allCases.filter { $0 != .settings }) { item in
+                sidebarRow(item)
+            }
+
+            Spacer()
+
+            sidebarRow(.settings)
+                .padding(.bottom, Theme.Spacing.large)
+        }
+        .background(Theme.Ink.surface.opacity(0.55))
+    }
+
+    private func sidebarRow(_ item: Destination) -> some View {
+        let isSelected = destination == item
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                destination = item
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.medium) {
+                Image(systemName: item.systemImage)
+                    .frame(width: 22)
+                Text(item.title)
+                    .font(Theme.Typography.sidebarRow)
+                Spacer()
+                if item == .favourites {
+                    let count = viewModel.notebooks.filter(\.isFavourite).count
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(Theme.Typography.coverMeta)
+                            .foregroundStyle(Theme.Ink.secondary)
+                    }
+                }
+            }
+            .foregroundStyle(Theme.Ink.primary)
+            .padding(.horizontal, Theme.Spacing.large)
+            .padding(.vertical, Theme.Spacing.small + 2)
+            .background(isSelected ? Theme.Ink.primary.opacity(0.10) : Color.clear)
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Rectangle()
+                        .fill(Theme.Ink.primary)
+                        .frame(width: 3)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    // MARK: - Main content
+
+    @ViewBuilder
+    private var mainContent: some View {
+        switch destination {
+        case .library:
+            notebookGrid(
+                title: "All Notebooks",
+                notebooks: filtered(viewModel.notebooks),
+                emptyTitle: "No Notebooks Yet",
+                emptyMessage: "Create your first notebook for a module or project."
+            )
+        case .favourites:
+            notebookGrid(
+                title: "Favourites",
+                notebooks: filtered(viewModel.notebooks.filter(\.isFavourite)),
+                emptyTitle: "No Favourites",
+                emptyMessage: "Long-press a notebook cover and choose Favourite to keep it here."
+            )
+        case .shared:
+            placeholder(
+                title: "Shared",
+                systemImage: "person.2",
+                message: "Sharing isn't part of the app yet. It arrives with accounts, which come last — your notebooks stay on this iPad until then."
+            )
+        case .trash:
+            placeholder(
+                title: "Trash",
+                systemImage: "trash",
+                message: "Deleted notebooks are removed straight away for now. A trash with restore is planned; until then, deleting asks for confirmation first."
+            )
+        case .settings:
+            settings
+        }
+    }
+
+    private func filtered(_ notebooks: [Notebook]) -> [Notebook] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = query.isEmpty
+            ? notebooks
+            : notebooks.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        return sortOrder.sorted(matching)
+    }
+
+    private func notebookGrid(title: String, notebooks: [Notebook], emptyTitle: String, emptyMessage: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.medium) {
+                Text(title)
+                    .font(Theme.Typography.screenTitle)
+                Spacer()
+                searchField
+                sortMenu
+                Button {
+                    isNewNotebookPresented = true
+                } label: {
+                    Label("New Notebook", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Theme.Spacing.medium)
+                        .padding(.vertical, Theme.Spacing.small)
+                        .background(Theme.Ink.filled, in: RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius))
+                        .foregroundStyle(Theme.Ink.onFilled)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New Notebook")
+            }
+            .padding(.horizontal, Theme.Spacing.xLarge)
+            .padding(.top, Theme.Spacing.xLarge)
+            .padding(.bottom, Theme.Spacing.large)
+
+            if notebooks.isEmpty {
+                emptyState(title: emptyTitle, message: searchText.isEmpty ? emptyMessage : "No notebooks match \"\(searchText)\".")
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: Theme.Metrics.gridMinimumCoverWidth), spacing: Theme.Spacing.large)],
+                        alignment: .leading,
+                        spacing: Theme.Spacing.xLarge
+                    ) {
+                        ForEach(notebooks) { notebook in
+                            NotebookCoverView(notebook: notebook)
+                                .onTapGesture { onOpenNotebook(notebook.id) }
+                                .contextMenu { coverMenu(for: notebook) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel("\(notebook.title), \(notebook.sections.count) sections, \(notebook.pageCount) pages\(notebook.isFavourite ? ", favourite" : "")")
+                                .accessibilityAddTraits(.isButton)
+                        }
+                        newNotebookTile
+                    }
+                    .padding(.horizontal, Theme.Spacing.xLarge)
+                    .padding(.bottom, Theme.Spacing.xLarge)
+                }
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Theme.Ink.secondary)
+            TextField("Search", text: $searchText)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Search notebooks")
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.medium)
+        .padding(.vertical, Theme.Spacing.small)
+        .frame(width: 240)
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius)
+                .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+        )
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sortOrderRaw) {
+                ForEach(NotebookSortOrder.allCases) { order in
+                    Label(order.displayName, systemImage: order.systemImageName)
+                        .tag(order.rawValue)
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.small) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text(sortOrder.displayName)
+                    .font(.subheadline)
+            }
+            .foregroundStyle(Theme.Ink.primary)
+            .padding(.horizontal, Theme.Spacing.medium)
+            .padding(.vertical, Theme.Spacing.small)
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius)
+                    .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+            )
+        }
+        .accessibilityLabel("Sort notebooks, currently \(sortOrder.displayName)")
+    }
+
+    private var newNotebookTile: some View {
+        Button {
+            isNewNotebookPresented = true
+        } label: {
+            VStack(spacing: Theme.Spacing.small) {
+                Image(systemName: "plus")
+                    .font(.title3)
+                Text("New Notebook")
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(Theme.Ink.secondary)
+            .frame(maxWidth: .infinity)
+            .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius)
+                    .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .foregroundStyle(Theme.Ink.dashedOutline)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New Notebook")
+    }
+
+    @ViewBuilder
+    private func coverMenu(for notebook: Notebook) -> some View {
+        Button {
+            onOpenNotebook(notebook.id)
+        } label: {
+            Label("Open", systemImage: "book.closed")
+        }
+        Button {
+            viewModel.setNotebookFavourite(id: notebook.id, isFavourite: !notebook.isFavourite)
+        } label: {
+            Label(
+                notebook.isFavourite ? "Remove from Favourites" : "Favourite",
+                systemImage: notebook.isFavourite ? "star.slash" : "star"
+            )
+        }
+        Button {
+            onRenameNotebook(notebook)
+        } label: {
+            Label("Rename Notebook", systemImage: "pencil")
+        }
+        Menu {
+            ForEach(PaperType.allCases) { paper in
+                Button {
+                    viewModel.setNotebookDefaultPaperType(id: notebook.id, to: paper)
+                } label: {
+                    if notebook.defaultPaperType == paper {
+                        Label(paper.displayName, systemImage: "checkmark")
+                    } else {
+                        Label(paper.displayName, systemImage: paper.systemImageName)
+                    }
+                }
+            }
+        } label: {
+            Label("Default Paper (\(notebook.defaultPaperType.displayName))", systemImage: notebook.defaultPaperType.systemImageName)
+        }
+        Divider()
+        Button(role: .destructive) {
+            onDeleteNotebook(notebook)
+        } label: {
+            Label("Delete Notebook", systemImage: "trash")
+        }
+    }
+
+    private func emptyState(title: String, message: String) -> some View {
+        VStack(spacing: Theme.Spacing.medium) {
+            Spacer()
+            Image(systemName: "books.vertical")
+                .font(.largeTitle)
+                .foregroundStyle(Theme.Ink.secondary)
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(Theme.Ink.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(Theme.Spacing.xLarge)
+    }
+
+    private func placeholder(title: String, systemImage: String, message: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(Theme.Typography.screenTitle)
+                .padding(.horizontal, Theme.Spacing.xLarge)
+                .padding(.top, Theme.Spacing.xLarge)
+            VStack(spacing: Theme.Spacing.medium) {
+                Spacer()
+                Image(systemName: systemImage)
+                    .font(.largeTitle)
+                    .foregroundStyle(Theme.Ink.secondary)
+                Text("Nothing Here Yet")
+                    .font(.title3.weight(.semibold))
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .padding(Theme.Spacing.xLarge)
+        }
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Settings")
+                .font(Theme.Typography.screenTitle)
+                .padding(.horizontal, Theme.Spacing.xLarge)
+                .padding(.top, Theme.Spacing.xLarge)
+                .padding(.bottom, Theme.Spacing.large)
+
+            Form {
+                Section("Writing") {
+                    Toggle("Scribble to Erase", isOn: $viewModel.isScribbleToEraseEnabled)
+                    Text("Tool size presets — three per writing tool and the rubber, editable here — arrive with the editor redesign (Stage 2).")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+                Section("Library") {
+                    Picker("Sort Notebooks By", selection: $sortOrderRaw) {
+                        ForEach(NotebookSortOrder.allCases) { order in
+                            Text(order.displayName).tag(order.rawValue)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+        }
+    }
+}
+
+// MARK: - Notebook cover
+
+/// Monochrome cover designs (plain / geometric / minimal line / grid),
+/// chosen deterministically from the notebook id so a cover never changes
+/// between launches. Paper type is shown in the meta line.
+private struct NotebookCoverView: View {
+    let notebook: Notebook
+
+    private var styleIndex: Int {
+        let bytes = withUnsafeBytes(of: notebook.id.uuid) { Array($0) }
+        return Int(bytes.reduce(0) { $0 &+ UInt16($1) }) % 4
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            coverArt
+                .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .background(Theme.Ink.surface.opacity(0.65))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius)
+                        .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if notebook.isFavourite {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.Ink.primary)
+                            .padding(Theme.Spacing.small)
+                    }
+                }
+            Text(notebook.title)
+                .font(Theme.Typography.coverTitle)
+                .lineLimit(2)
+            Text("\(notebook.sections.count) section\(notebook.sections.count == 1 ? "" : "s") · \(notebook.pageCount) page\(notebook.pageCount == 1 ? "" : "s") · \(notebook.defaultPaperType.displayName)")
+                .font(Theme.Typography.coverMeta)
+                .foregroundStyle(Theme.Ink.secondary)
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var coverArt: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack(alignment: .topLeading) {
+                // Spine
+                Rectangle()
+                    .fill(Theme.Ink.primary.opacity(0.14))
+                    .frame(width: max(10, w * 0.07))
+                    .frame(maxHeight: .infinity)
+                switch styleIndex {
+                case 0: // Plain: title block lines near top
+                    VStack(alignment: .leading, spacing: 6) {
+                        Capsule().fill(Theme.Ink.primary.opacity(0.75)).frame(width: w * 0.52, height: 5)
+                        Capsule().fill(Theme.Ink.primary.opacity(0.35)).frame(width: w * 0.36, height: 4)
+                    }
+                    .padding(.leading, w * 0.18)
+                    .padding(.top, h * 0.16)
+                case 1: // Geometric: diagonal cross
+                    Path { path in
+                        path.move(to: CGPoint(x: w * 0.18, y: h * 0.14))
+                        path.addLine(to: CGPoint(x: w * 0.86, y: h * 0.86))
+                        path.move(to: CGPoint(x: w * 0.86, y: h * 0.14))
+                        path.addLine(to: CGPoint(x: w * 0.18, y: h * 0.86))
+                    }
+                    .stroke(Theme.Ink.primary.opacity(0.45), lineWidth: 1.5)
+                case 2: // Minimal line: ruled lines
+                    VStack(alignment: .leading, spacing: h * 0.09) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            Rectangle()
+                                .fill(Theme.Ink.primary.opacity(0.30))
+                                .frame(width: w * 0.62, height: 1.5)
+                        }
+                    }
+                    .padding(.leading, w * 0.20)
+                    .padding(.top, h * 0.20)
+                default: // Grid
+                    Path { path in
+                        let step = w / 6
+                        var x = step
+                        while x < w {
+                            path.move(to: CGPoint(x: x, y: 0))
+                            path.addLine(to: CGPoint(x: x, y: h))
+                            x += step
+                        }
+                        var y = step
+                        while y < h {
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: w, y: y))
+                            y += step
+                        }
+                    }
+                    .stroke(Theme.Ink.primary.opacity(0.22), lineWidth: 1)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - New Notebook sheet
+
+/// Restyled creation sheet. Cover choice and paper orientation from the
+/// mockups need model support that doesn't exist yet, so Stage 1 offers
+/// title + default paper (the real, supported choices) only.
+private struct NewNotebookSheet: View {
+    @Bindable var viewModel: LibraryViewModel
+    var onCreated: (Notebook) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String = ""
+    @State private var paperType: PaperType = .lined
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+            HStack {
+                Text("New Notebook")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel")
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                Text("NOTEBOOK TITLE")
+                    .font(Theme.Typography.eyebrow)
+                    .tracking(2)
+                    .foregroundStyle(Theme.Ink.secondary)
+                TextField("e.g. Biology 101", text: $title)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .focused($titleFocused)
+                    .padding(Theme.Spacing.medium)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius)
+                            .stroke(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+                    )
+                    .submitLabel(.done)
+                    .onSubmit(create)
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                Text("PAPER")
+                    .font(Theme.Typography.eyebrow)
+                    .tracking(2)
+                    .foregroundStyle(Theme.Ink.secondary)
+                HStack(spacing: Theme.Spacing.medium) {
+                    ForEach(PaperType.allCases) { paper in
+                        paperOption(paper)
+                    }
+                }
+            }
+
+            Button(action: create) {
+                Label("Create Notebook", systemImage: "pencil.line")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Theme.Spacing.medium)
+                    .background(Theme.Ink.filled, in: RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius))
+                    .foregroundStyle(Theme.Ink.onFilled)
+            }
+            .buttonStyle(.plain)
+
+            Button("Cancel") { dismiss() }
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(Theme.Ink.primary)
+
+            Spacer(minLength: 0)
+        }
+        .padding(Theme.Spacing.xLarge)
+        .frame(minWidth: 480, minHeight: 520)
+        .background(Theme.Ink.paper)
+        .onAppear { titleFocused = true }
+    }
+
+    private func paperOption(_ paper: PaperType) -> some View {
+        let isSelected = paperType == paper
+        return Button {
+            paperType = paper
+        } label: {
+            VStack(spacing: Theme.Spacing.small) {
+                Image(systemName: paper.systemImageName)
+                    .font(.title3)
+                Text(paper.displayName)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+            }
+            .foregroundStyle(Theme.Ink.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Theme.Spacing.medium)
+            .background(isSelected ? Theme.Ink.primary.opacity(0.10) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Metrics.controlCornerRadius)
+                    .stroke(isSelected ? Theme.Ink.primary : Theme.Ink.hairline,
+                            lineWidth: isSelected ? 1.5 : Theme.Metrics.hairlineWidth)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(paper.displayName) paper")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private func create() {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notebook = viewModel.createNotebook(
+            title: trimmed.isEmpty ? nil : trimmed,
+            defaultPaperType: paperType
+        )
+        onCreated(notebook)
+    }
+}
