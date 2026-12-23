@@ -1,0 +1,58 @@
+name: iOS tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (iPad simulator)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -i ipad || true
+
+      - name: Run tests
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          candidates = []
+          for runtime, devs in devices.items():
+              for d in devs:
+                  if d.get("isAvailable") and d["name"].startswith("iPad"):
+                      candidates.append((runtime, d["udid"]))
+          candidates.sort()
+          print(candidates[-1][1] if candidates else "")
+          ')
+          if [ -z "$UDID" ]; then
+            echo "No available iPad simulator found" >&2
+            exit 1
+          fi
+          echo "Using simulator $UDID"
+          xcodebuild test \
+            -project Notes.xcodeproj \
+            -scheme Notes \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults.xcresult
+          if-no-files-found: ignore
