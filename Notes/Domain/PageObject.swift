@@ -196,6 +196,47 @@ public struct TableProperties: Codable, Equatable, Hashable, Sendable {
     public var cellTexts: [String: String]
     public var textStyle: TextBoxStyle
 
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case rowCount
+        case columnCount
+        case columnWidthFractions
+        case rowHeightFractions
+        case strokeColor
+        case hasHeaderRow
+        case isStriped
+        case isTextMode
+        case cellTexts
+        case textStyle
+    }
+
+    /// Tolerant decoding: every field falls back to its default when missing,
+    /// so adding a field in a future version cannot make existing tables
+    /// (and therefore the whole `notebooks.json`) fail to load.
+    /// A payload with none of the named keys is rejected so the legacy
+    /// positional (`_0`, `_1`, …) format still reaches its fallback decoder
+    /// in `PageObjectKind`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard CodingKeys.allCases.contains(where: { container.contains($0) }) else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "TableProperties payload has no recognised fields"
+                )
+            )
+        }
+        self.rowCount = Swift.max(1, try container.decodeIfPresent(Int.self, forKey: .rowCount) ?? 4)
+        self.columnCount = Swift.max(1, try container.decodeIfPresent(Int.self, forKey: .columnCount) ?? 3)
+        self.columnWidthFractions = try container.decodeIfPresent([CGFloat].self, forKey: .columnWidthFractions)
+        self.rowHeightFractions = try container.decodeIfPresent([CGFloat].self, forKey: .rowHeightFractions)
+        self.strokeColor = try container.decodeIfPresent(InkColorPreset.self, forKey: .strokeColor) ?? .black
+        self.hasHeaderRow = try container.decodeIfPresent(Bool.self, forKey: .hasHeaderRow) ?? true
+        self.isStriped = try container.decodeIfPresent(Bool.self, forKey: .isStriped) ?? false
+        self.isTextMode = try container.decodeIfPresent(Bool.self, forKey: .isTextMode) ?? false
+        self.cellTexts = try container.decodeIfPresent([String: String].self, forKey: .cellTexts) ?? [:]
+        self.textStyle = try container.decodeIfPresent(TextBoxStyle.self, forKey: .textStyle) ?? TextBoxStyle(fontSize: 14)
+    }
+
     public init(
         rowCount: Int = 4,
         columnCount: Int = 3,

@@ -454,4 +454,18 @@ struct PageObjectTests {
         #expect(table.hasHeaderRow == true)
         #expect(table.isTextMode == false) // Legacy tables default safely to draw mode
     }
+
+    @Test("TableProperties decodes with defaults when newer fields are missing")
+    func tablePropertiesDecodesWithDefaultsForMissingFields() throws {
+        let json = #"{"rowCount": 2, "columnCount": 5, "strokeColor": "red"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(TableProperties.self, from: json)
+        #expect(decoded.rowCount == 2)
+        #expect(decoded.columnCount == 5)
+        #expect(decoded.strokeColor == .red)
+        #expect(decoded.hasHeaderRow == true)
+        #expect(decoded.isStriped == false)
+        #expect(decoded.isTextMode == false)
+        #expect(decoded.cellTexts.isEmpty)
+        #expect(decoded.columnWidthFractions == nil)
+    }
 }

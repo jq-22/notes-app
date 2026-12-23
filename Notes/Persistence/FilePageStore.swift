@@ -42,6 +42,11 @@ public final class FilePageStore: PageStore, @unchecked Sendable {
         baseDirectoryURL.appendingPathComponent("notebooks.json", isDirectory: false)
     }
 
+    /// Last known-good copy of `notebooks.json`, refreshed before each overwrite.
+    private var notebooksBackupFileURL: URL {
+        baseDirectoryURL.appendingPathComponent("notebooks.backup.json", isDirectory: false)
+    }
+
     private var drawingsDirectoryURL: URL {
         baseDirectoryURL.appendingPathComponent("Drawings", isDirectory: true)
     }
@@ -95,6 +100,12 @@ public final class FilePageStore: PageStore, @unchecked Sendable {
             let data = try Data(contentsOf: url)
             return try decoder.decode([Notebook].self, from: data)
         } catch {
+            // A single corrupt object must not make the whole library
+            // unloadable: fall back to the last known-good backup if present.
+            if let backupData = try? Data(contentsOf: notebooksBackupFileURL),
+               let recovered = try? decoder.decode([Notebook].self, from: backupData) {
+                return recovered
+            }
             throw PageStoreError.failedToLoadNotebooks(reason: error.localizedDescription)
         }
     }
@@ -106,9 +117,28 @@ public final class FilePageStore: PageStore, @unchecked Sendable {
         do {
             try ensureDirectoriesExist()
             let data = try encoder.encode(notebooks)
+            preserveExistingNotebooksFileBeforeOverwrite()
             try data.write(to: notebooksFileURL, options: [.atomic])
         } catch {
             throw PageStoreError.failedToSaveNotebooks(reason: error.localizedDescription)
+        }
+    }
+
+    /// Before `notebooks.json` is overwritten, keep the previous contents:
+    /// a decodable file becomes the rolling backup; an undecodable file is
+    /// preserved under a timestamped name so a save can never silently
+    /// destroy the only copy of the user's library.
+    private func preserveExistingNotebooksFileBeforeOverwrite() {
+        let url = notebooksFileURL
+        guard let existingData = try? Data(contentsOf: url) else { return }
+        if (try? decoder.decode([Notebook].self, from: existingData)) != nil {
+            try? existingData.write(to: notebooksBackupFileURL, options: [.atomic])
+        } else {
+            let preservedURL = baseDirectoryURL.appendingPathComponent(
+                "notebooks.corrupt-\(Int(Date().timeIntervalSince1970)).json",
+                isDirectory: false
+            )
+            try? existingData.write(to: preservedURL, options: [.atomic])
         }
     }
 
@@ -217,6 +247,29 @@ public final class FilePageStore: PageStore, @unchecked Sendable {
         }
     }
 
+    /// Decodes the existing shape library for a notebook, returning `[]`
+    /// only when no file exists yet. A file that exists but cannot be
+    /// decoded is preserved under a timestamped `.corrupt-…` name and the
+    /// error is rethrown, so a save/delete can never silently overwrite
+    /// (and destroy) a library it failed to read.
+    private func existingShapeLibraryItems(for notebookID: UUID) throws -> [ShapeLibraryItem] {
+        let libraryURL = shapeLibraryFileURL(for: notebookID)
+        guard fileManager.fileExists(atPath: libraryURL.path) else {
+            return []
+        }
+        let existingData = try Data(contentsOf: libraryURL)
+        do {
+            return try decoder.decode([ShapeLibraryItem].self, from: existingData)
+        } catch {
+            let preservedURL = shapeLibraryDirectoryURL.appendingPathComponent(
+                "\(notebookID.uuidString).corrupt-\(Int(Date().timeIntervalSince1970)).json",
+                isDirectory: false
+            )
+            try? existingData.write(to: preservedURL, options: [.atomic])
+            throw error
+        }
+    }
+
     public func saveShapeLibraryItem(_ item: ShapeLibraryItem, previewPNGData: Data) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -224,17 +277,16 @@ public final class FilePageStore: PageStore, @unchecked Sendable {
         do {
             try ensureDirectoriesExist()
 
-            // 1. Save transparent PNG preview
+            // 1. Read the existing library first; refuse to write anything
+            //    if it cannot be decoded (see existingShapeLibraryItems).
+            var items = try existingShapeLibraryItems(for: item.notebookID)
+
+            // 2. Save transparent PNG preview
             let previewURL = shapePreviewFileURL(for: item.id)
             try previewPNGData.write(to: previewURL, options: [.atomic])
 
-            // 2. Update notebook's shape library JSON list
+            // 3. Update notebook's shape library JSON list
             let libraryURL = shapeLibraryFileURL(for: item.notebookID)
-            var items: [ShapeLibraryItem] = []
-            if fileManager.fileExists(atPath: libraryURL.path) {
-                let existingData = try Data(contentsOf: libraryURL)
-                items = (try? decoder.decode([ShapeLibraryItem].self, from: existingData)) ?? []
-            }
             if let index = items.firstIndex(where: { $0.id == item.id }) {
                 items[index] = item
             } else {
@@ -252,20 +304,21 @@ public final class FilePageStore: PageStore, @unchecked Sendable {
         defer { lock.unlock() }
 
         do {
-            // 1. Remove preview file
+            try ensureDirectoriesExist()
+
+            // 1. Read the existing library first; refuse to delete anything
+            //    if it cannot be decoded (see existingShapeLibraryItems).
+            var items = try existingShapeLibraryItems(for: notebookID)
+
+            // 2. Remove from notebook's shape library JSON list
+            items.removeAll { $0.id == itemID }
+            let data = try encoder.encode(items)
+            try data.write(to: shapeLibraryFileURL(for: notebookID), options: [.atomic])
+
+            // 3. Remove preview file
             let previewURL = shapePreviewFileURL(for: itemID)
             if fileManager.fileExists(atPath: previewURL.path) {
                 try? fileManager.removeItem(at: previewURL)
-            }
-
-            // 2. Remove from notebook's shape library JSON list
-            let libraryURL = shapeLibraryFileURL(for: notebookID)
-            if fileManager.fileExists(atPath: libraryURL.path) {
-                let existingData = try Data(contentsOf: libraryURL)
-                var items = (try? decoder.decode([ShapeLibraryItem].self, from: existingData)) ?? []
-                items.removeAll { $0.id == itemID }
-                let data = try encoder.encode(items)
-                try data.write(to: libraryURL, options: [.atomic])
             }
         } catch {
             throw PageStoreError.failedToDeleteShapeLibraryItem(itemID: itemID, reason: error.localizedDescription)
