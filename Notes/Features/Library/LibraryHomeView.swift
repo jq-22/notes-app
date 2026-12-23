@@ -684,3 +684,5 @@ private struct NewNotebookSheet: View {
         onCreated(notebook)
     }
 }
+
+// Stage 1 library home.
