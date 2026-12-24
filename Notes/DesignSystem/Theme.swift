@@ -186,3 +186,56 @@ public extension View {
         self.shadow(color: token.color, radius: token.radius, x: token.x, y: token.y)
     }
 }
+
+// MARK: - Monochrome Toggle
+
+/// Switch that stays readable under the app's monochrome `.tint(.primary)`:
+/// the system switch paints track and thumb both white in dark mode, so the
+/// on state was invisible. Here on = filled ink track with a paper thumb
+/// (white track/black thumb in dark, black track/white thumb in light);
+/// off = muted track with a hairline-outlined paper thumb.
+public struct MonochromeToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer()
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    configuration.isOn.toggle()
+                }
+            } label: {
+                Capsule()
+                    .fill(configuration.isOn ? Theme.Ink.filled : Theme.Ink.primary.opacity(0.15))
+                    .frame(width: 51, height: 31)
+                    .overlay(
+                        Capsule()
+                            .stroke(Theme.Ink.primary.opacity(configuration.isOn ? 0 : 0.35),
+                                    lineWidth: Theme.Metrics.hairlineWidth)
+                    )
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(Theme.Ink.paper)
+                            .overlay(
+                                Circle()
+                                    .stroke(Theme.Ink.primary.opacity(0.35),
+                                            lineWidth: Theme.Metrics.hairlineWidth)
+                            )
+                            .frame(width: 27, height: 27)
+                            .padding(2)
+                    }
+            }
+            .buttonStyle(.plain)
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) {
+                configuration.label
+            }
+        }
+    }
+}
+
+public extension ToggleStyle where Self == MonochromeToggleStyle {
+    static var monochrome: MonochromeToggleStyle { MonochromeToggleStyle() }
+}

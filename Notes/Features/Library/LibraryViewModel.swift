@@ -329,7 +329,7 @@ public final class LibraryViewModel {
     // MARK: - Notebook Operations
 
     @discardableResult
-    public func createNotebook(title: String? = nil, defaultPaperType: PaperType = .lined) -> Notebook {
+    public func createNotebook(title: String? = nil, defaultPaperType: PaperType = .lined, coverStyle: NotebookCoverStyle? = nil) -> Notebook {
         let nextNumber = notebooks.count + 1
         let resolvedTitle = title ?? "Notebook \(nextNumber)"
         let now = Date()
@@ -345,7 +345,8 @@ public final class LibraryViewModel {
             defaultPaperType: defaultPaperType,
             sections: [firstSection],
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            coverStyle: coverStyle
         )
         notebooks.append(notebook)
         selectedNotebookID = notebook.id
@@ -364,6 +365,12 @@ public final class LibraryViewModel {
     public func setNotebookDefaultPaperType(id notebookID: UUID, to paperType: PaperType) {
         guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
         notebooks[index].setDefaultPaperType(paperType)
+        saveNow()
+    }
+
+    public func setNotebookCoverStyle(id notebookID: UUID, to style: NotebookCoverStyle) {
+        guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
+        notebooks[index].setCoverStyle(style)
         saveNow()
     }
 

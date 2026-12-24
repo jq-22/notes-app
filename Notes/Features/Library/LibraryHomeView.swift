@@ -326,17 +326,17 @@ public struct LibraryHomeView: View {
         .help("Sort: \(sortOrder.displayName)")
     }
 
+    /// Bare plus only, same height as the covers beside it.
     private var newNotebookTile: some View {
         Button {
             isNewNotebookPresented = true
         } label: {
-            VStack(spacing: Theme.Spacing.small) {
+            ZStack {
+                Color.clear
                 Image(systemName: "plus")
-                    .font(.title3)
-                Text("New Notebook")
-                    .font(.subheadline.weight(.medium))
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(Theme.Ink.secondary)
             }
-            .foregroundStyle(Theme.Ink.secondary)
             .frame(maxWidth: .infinity)
             .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
             .overlay(
@@ -344,6 +344,7 @@ public struct LibraryHomeView: View {
                     .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .foregroundStyle(Theme.Ink.dashedOutline)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("New Notebook")
@@ -383,6 +384,21 @@ public struct LibraryHomeView: View {
             }
         } label: {
             Label("Default Paper (\(notebook.defaultPaperType.displayName))", systemImage: notebook.defaultPaperType.systemImageName)
+        }
+        Menu {
+            ForEach(NotebookCoverStyle.allCases) { style in
+                Button {
+                    viewModel.setNotebookCoverStyle(id: notebook.id, to: style)
+                } label: {
+                    if notebook.coverStyle == style {
+                        Label(style.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(style.displayName)
+                    }
+                }
+            }
+        } label: {
+            Label("Cover (\(notebook.coverStyle.displayName))", systemImage: "book.closed")
         }
         Divider()
         Button(role: .destructive) {
@@ -447,6 +463,7 @@ public struct LibraryHomeView: View {
             Form {
                 Section("Writing") {
                     Toggle("Scribble to Erase", isOn: $viewModel.isScribbleToEraseEnabled)
+                        .toggleStyle(.monochrome)
                 }
                 Section("Library") {
                     Picker("Sort", selection: $sortOrderRaw) {
@@ -463,21 +480,16 @@ public struct LibraryHomeView: View {
 
 // MARK: - Notebook cover
 
-/// Monochrome cover designs (plain / geometric / minimal line / grid),
-/// chosen deterministically from the notebook id so a cover never changes
-/// between launches. Paper type is shown in the meta line.
+/// Monochrome cover designs (plain / geometric / minimal line / grid).
+/// The style is chosen at creation and stored on the notebook; notebooks
+/// from before cover choice decode to their deterministic Stage 1 cover.
 private struct NotebookCoverView: View {
     let notebook: Notebook
-
-    private var styleIndex: Int {
-        let bytes = withUnsafeBytes(of: notebook.id.uuid) { Array($0) }
-        return Int(bytes.reduce(0) { $0 &+ UInt16($1) }) % 4
-    }
 
     var body: some View {
         // No captions below the cover: the name is printed on the front
         // cover itself (covers become drawable in a later stage).
-        coverArt
+        NotebookCoverArt(style: notebook.coverStyle, title: notebook.title)
             .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .background(Theme.Ink.surface.opacity(0.65))
@@ -497,8 +509,15 @@ private struct NotebookCoverView: View {
             .contentShape(Rectangle())
     }
 
-    @ViewBuilder
-    private var coverArt: some View {
+}
+
+/// Cover artwork shared by the library grid and the creation-sheet previews.
+/// `title` is printed on the front cover; previews pass nil.
+private struct NotebookCoverArt: View {
+    let style: NotebookCoverStyle
+    var title: String? = nil
+
+    var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
@@ -508,10 +527,10 @@ private struct NotebookCoverView: View {
                     .fill(Theme.Ink.primary.opacity(0.14))
                     .frame(width: max(10, w * 0.07))
                     .frame(maxHeight: .infinity)
-                switch styleIndex {
-                case 0: // Plain: printed name only
+                switch style {
+                case .plain: // Printed name only
                     Color.clear
-                case 1: // Geometric: diagonal cross
+                case .geometric: // Diagonal cross
                     Path { path in
                         path.move(to: CGPoint(x: w * 0.18, y: h * 0.14))
                         path.addLine(to: CGPoint(x: w * 0.86, y: h * 0.86))
@@ -519,7 +538,7 @@ private struct NotebookCoverView: View {
                         path.addLine(to: CGPoint(x: w * 0.18, y: h * 0.86))
                     }
                     .stroke(Theme.Ink.primary.opacity(0.45), lineWidth: 1.5)
-                case 2: // Minimal line: ruled lines
+                case .minimalLine: // Ruled lines
                     VStack(alignment: .leading, spacing: h * 0.09) {
                         ForEach(0..<6, id: \.self) { _ in
                             Rectangle()
@@ -529,7 +548,7 @@ private struct NotebookCoverView: View {
                     }
                     .padding(.leading, w * 0.20)
                     .padding(.top, h * 0.42)
-                default: // Grid
+                case .grid:
                     Path { path in
                         let step = w / 6
                         var x = step
@@ -548,8 +567,9 @@ private struct NotebookCoverView: View {
                     .stroke(Theme.Ink.primary.opacity(0.22), lineWidth: 1)
                 }
                 // Name printed on the front cover.
+                if let title {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(notebook.title)
+                    Text(title)
                         .font(.system(.headline, design: .default).weight(.semibold))
                         .foregroundStyle(Theme.Ink.primary)
                         .lineLimit(3)
@@ -561,6 +581,7 @@ private struct NotebookCoverView: View {
                 .padding(.leading, w * 0.18)
                 .padding(.trailing, w * 0.10)
                 .padding(.top, h * 0.10)
+                }
             }
         }
     }
@@ -568,9 +589,8 @@ private struct NotebookCoverView: View {
 
 // MARK: - New Notebook sheet
 
-/// Restyled creation sheet. Cover choice and paper orientation from the
-/// mockups need model support that doesn't exist yet, so Stage 1 offers
-/// title + default paper (the real, supported choices) only.
+/// Restyled creation sheet: title, front-cover choice, and default paper.
+/// (Paper orientation from the mockups still needs model support.)
 private struct NewNotebookSheet: View {
     @Bindable var viewModel: LibraryViewModel
     var onCreated: (Notebook) -> Void
@@ -578,6 +598,7 @@ private struct NewNotebookSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title: String = ""
     @State private var paperType: PaperType = .lined
+    @State private var coverStyle: NotebookCoverStyle = .plain
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -615,6 +636,18 @@ private struct NewNotebookSheet: View {
             }
 
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                Text("COVER")
+                    .font(Theme.Typography.eyebrow)
+                    .tracking(2)
+                    .foregroundStyle(Theme.Ink.secondary)
+                HStack(alignment: .top, spacing: Theme.Spacing.medium) {
+                    ForEach(NotebookCoverStyle.allCases) { style in
+                        coverOption(style)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 Text("PAPER")
                     .font(Theme.Typography.eyebrow)
                     .tracking(2)
@@ -643,9 +676,47 @@ private struct NewNotebookSheet: View {
             Spacer(minLength: 0)
         }
         .padding(Theme.Spacing.xLarge)
-        .frame(minWidth: 480, minHeight: 520)
+        .frame(minWidth: 540, minHeight: 680)
         .background(Theme.Ink.paper)
         .onAppear { titleFocused = true }
+    }
+
+    private func coverOption(_ style: NotebookCoverStyle) -> some View {
+        let isSelected = coverStyle == style
+        return Button {
+            coverStyle = style
+        } label: {
+            VStack(spacing: Theme.Spacing.small) {
+                NotebookCoverArt(style: style)
+                    .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.Ink.surface.opacity(0.65))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius)
+                            .stroke(isSelected ? Theme.Ink.primary : Theme.Ink.hairline,
+                                    lineWidth: isSelected ? 2 : Theme.Metrics.hairlineWidth)
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.Ink.primary)
+                                .background(Theme.Ink.paper, in: Circle())
+                                .padding(Theme.Spacing.xSmall)
+                        }
+                    }
+                Text(style.displayName)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(Theme.Ink.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(style.displayName) cover")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     private func paperOption(_ paper: PaperType) -> some View {
@@ -679,7 +750,8 @@ private struct NewNotebookSheet: View {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let notebook = viewModel.createNotebook(
             title: trimmed.isEmpty ? nil : trimmed,
-            defaultPaperType: paperType
+            defaultPaperType: paperType,
+            coverStyle: coverStyle
         )
         onCreated(notebook)
     }

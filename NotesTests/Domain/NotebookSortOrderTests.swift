@@ -81,6 +81,47 @@ struct NotebookSortOrderTests {
         #expect(decoded == nb)
     }
 
+    @Test func legacyJSONWithoutCoverStyleDecodesToDeterministicCover() throws {
+        let id = UUID()
+        let json = """
+        [{"id":"\(id.uuidString)","title":"Legacy","defaultPaperType":"lined","sections":[]}]
+        """
+        let decoded = try JSONDecoder().decode([Notebook].self, from: Data(json.utf8))
+        #expect(decoded[0].coverStyle == NotebookCoverStyle.deterministic(for: id))
+    }
+
+    @Test func unknownCoverStyleFallsBackToDeterministicCover() throws {
+        let id = UUID()
+        let json = """
+        [{"id":"\(id.uuidString)","title":"Future","defaultPaperType":"lined","sections":[],"coverStyle":"holographic"}]
+        """
+        let decoded = try JSONDecoder().decode([Notebook].self, from: Data(json.utf8))
+        #expect(decoded[0].coverStyle == NotebookCoverStyle.deterministic(for: id))
+    }
+
+    @Test func chosenCoverStyleRoundTrips() throws {
+        for style in NotebookCoverStyle.allCases {
+            let nb = Notebook(title: "Cover", coverStyle: style)
+            #expect(nb.coverStyle == style)
+            let decoded = try JSONDecoder().decode(Notebook.self, from: JSONEncoder().encode(nb))
+            #expect(decoded.coverStyle == style)
+            #expect(decoded == nb)
+        }
+    }
+
+    @Test func defaultCoverStyleIsDeterministicForID() {
+        let id = UUID()
+        #expect(Notebook(id: id, title: "A").coverStyle == NotebookCoverStyle.deterministic(for: id))
+        #expect(Notebook(id: id, title: "B").coverStyle == Notebook(id: id, title: "A").coverStyle)
+    }
+
+    @Test func setCoverStyleUpdatesStyleAndEditedDate() {
+        var nb = notebook("Cover", created: 10, edited: 20)
+        nb.setCoverStyle(.grid, now: Date(timeIntervalSince1970: 30))
+        #expect(nb.coverStyle == .grid)
+        #expect(nb.updatedAt == Date(timeIntervalSince1970: 30))
+    }
+
     @Test func pageCountSumsSections() {
         var nb = notebook("Counts", created: 1, edited: 1)
         nb.addSection()
