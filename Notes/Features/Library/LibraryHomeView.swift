@@ -326,7 +326,7 @@ public struct LibraryHomeView: View {
         .help("Sort: \(sortOrder.displayName)")
     }
 
-    /// Bare plus only, same height as the covers beside it.
+    /// Bare plus only, same height as the covers beside it (user spec, 2026-12-23).
     private var newNotebookTile: some View {
         Button {
             isNewNotebookPresented = true
