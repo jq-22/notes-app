@@ -75,10 +75,10 @@ struct NotebookHierarchyTests {
 
     @Test("PageGeometry calculates fit-to-width and snaps nearby zoom scales in both portrait and landscape")
     func pageGeometryFitAndSnapWidth() {
-        // 12.9-inch iPad Pro portrait viewport width (1024 pt) -> fitWidth = (1024 - 48) / 595 = ~1.64x
+        // 12.9-inch iPad Pro portrait viewport width (1024 pt) -> fitWidth = (1024 - 20) / 595 = ~1.69x
         let portraitSize = CGSize(width: 1024, height: 1366)
         let portraitFitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: portraitSize.width)
-        #expect(portraitFitWidth > 1.60 && portraitFitWidth < 1.68)
+        #expect(portraitFitWidth > 1.65 && portraitFitWidth < 1.72)
         #expect(PageGeometry.defaultInitialZoomScale(forViewportSize: portraitSize) == portraitFitWidth)
 
         // Snap within ±8% of fitWidth snaps directly to portraitFitWidth
@@ -92,7 +92,7 @@ struct NotebookHierarchyTests {
         // fit-width, which is also the minimum zoom.
         let landscapeSize = CGSize(width: 1366, height: 1024)
         let landscapeFitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: landscapeSize.width)
-        #expect(landscapeFitWidth > 2.15 && landscapeFitWidth < 2.25)
+        #expect(landscapeFitWidth > 2.22 && landscapeFitWidth < 2.30)
         #expect(PageGeometry.defaultInitialZoomScale(forViewportSize: landscapeSize) == landscapeFitWidth)
         #expect(PageGeometry.editingMinimumZoomScale(forViewportWidth: landscapeSize.width) == landscapeFitWidth)
         #expect(PageGeometry.editingMinimumZoomScale(forViewportWidth: portraitSize.width) == portraitFitWidth)
