@@ -64,15 +64,16 @@ public enum Theme {
         public static let paperRuleLine = Color(
             uiColor: UIColor { trait in
                 trait.userInterfaceStyle == .dark
-                    ? UIColor(white: 1.0, alpha: 0.38)
-                    : UIColor(white: 0.0, alpha: 0.18)
+                    ? UIColor(white: 1.0, alpha: 0.22)
+                    : UIColor(white: 0.0, alpha: 0.14)
             }
         )
+        /// Monochrome faint margin line (mockup: no red).
         public static let paperMarginLine = Color(
             uiColor: UIColor { trait in
                 trait.userInterfaceStyle == .dark
-                    ? UIColor.systemRed.withAlphaComponent(0.60)
-                    : UIColor.systemRed.withAlphaComponent(0.30)
+                    ? UIColor(white: 1.0, alpha: 0.28)
+                    : UIColor(white: 0.0, alpha: 0.20)
             }
         )
         public static let selectedThumbnailBorder = Color.accentColor

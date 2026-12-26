@@ -2,15 +2,12 @@
 //  DrawingToolMenuButton.swift
 //  Notes
 //
-//  Responsibility: Slim monochrome toolbar pill showing the current tool
-//  icon and colour dot (Stage 2). Tapping opens the 4-row popover menu:
-//    1. Pen >          (selects Pen; '>' opens size, opacity, and colour submenu)
-//    2. Highlighter >  (selects Highlighter; '>' opens colour dots, three
-//                       preset size dots + fine slider, opacity droplet)
-//    3. Rubber >       (selects Rubber/Eraser; '>' opens Object/Pixel +
-//                       three preset size dots + fine slider)
-//    4. Ruler          (toggles PencilKit's native ruler overlay on/off)
-//  Icon-led, no explanatory text.
+//  Responsibility: Writing-tool buttons for the editor tool row —
+//  pen, highlighter, rubber, ruler all visible at once (mockup
+//  frame 03). Tap selects; tap the selected tool again for its
+//  icon-led options popover (colour dots, three preset size dots +
+//  fine slider, opacity droplet; rubber: Object/Pixel + presets).
+//  No explanatory text.
 //  Dependencies: SwiftUI, UIKit, Domain (DrawingToolState, InkColorPreset), DesignSystem (Theme).
 //
 
@@ -151,219 +148,92 @@ extension PKDrawing {
     }
 }
 
-public struct DrawingToolMenuButton: View {
+/// All writing tools visible at once in the editor tool row (mockup
+/// frame 03): pen, highlighter, rubber, ruler. Tap a tool to select
+/// it; tap the selected tool again to open its icon-led options
+/// popover (colour dots, three preset dots, opacity). Selected tool
+/// is a small filled ink circle with a paper-colour icon.
+public struct DrawingToolButtons: View {
     @Binding var toolState: DrawingToolState
     @Binding var presets: ToolSizePresets
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var isPopoverPresented = false
-    @State private var subpage: Subpage = .root
-
-    private enum Subpage: Equatable {
-        case root
-        case penOptions
-        case highlighterOptions
-        case eraserOptions
-    }
+    @State private var optionsTool: DrawingToolKind?
 
     public init(toolState: Binding<DrawingToolState>, presets: Binding<ToolSizePresets>) {
         self._toolState = toolState
         self._presets = presets
     }
 
-    private var activeIndicatorColor: Color {
-        switch toolState.activeTool {
-        case .pen:
-            return toolState.penColor.inkDisplayColor(for: colorScheme).opacity(Double(toolState.penOpacity))
-        case .highlighter:
-            return toolState.highlighterColor.inkDisplayColor(for: colorScheme).opacity(Double(max(toolState.highlighterOpacity, 0.5)))
-        case .eraser:
-            return .secondary
-        }
-    }
-
     public var body: some View {
-        Button {
-            subpage = .root
-            isPopoverPresented.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: toolState.activeTool.systemImageName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.Ink.primary)
+        HStack(spacing: 2) {
+            toolButton(.pen, badge: toolState.penColor.inkDisplayColor(for: colorScheme).opacity(Double(toolState.penOpacity)))
+            toolButton(.highlighter, badge: toolState.highlighterColor.inkDisplayColor(for: colorScheme).opacity(Double(max(toolState.highlighterOpacity, 0.5))))
+            toolButton(.eraser, badge: nil)
 
-                Circle()
-                    .fill(activeIndicatorColor)
-                    .frame(width: 9, height: 9)
-                    .overlay(Circle().strokeBorder(Theme.Ink.primary.opacity(0.35), lineWidth: 1.0))
-
-                if toolState.isRulerActive {
-                    Image(systemName: "ruler")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.Ink.primary)
-                }
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(Theme.Ink.secondary)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Theme.Ink.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
-        }
-        .buttonStyle(.plain)
-        .help("Drawing Tools (\(toolState.activeTool.displayName))")
-        .popover(isPresented: $isPopoverPresented, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 0) {
-                switch subpage {
-                case .root:
-                    rootMenuView
-                case .penOptions:
-                    penOptionsView
-                case .highlighterOptions:
-                    highlighterOptionsView
-                case .eraserOptions:
-                    eraserOptionsView
-                }
-            }
-            .frame(width: 195)
-            .padding(.vertical, 6)
-            .presentationCompactAdaptation(.popover)
-        }
-    }
-
-    // MARK: - Root 4-Row Menu (Pen >, Highlighter >, Rubber >, Ruler)
-
-    private var rootMenuView: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            toolRow(
-                title: "Pen",
-                icon: DrawingToolKind.pen.systemImageName,
-                isSelected: toolState.activeTool == .pen,
-                colorBadge: toolState.penColor.inkDisplayColor(for: colorScheme).opacity(Double(toolState.penOpacity)),
-                selectAction: {
-                    toolState.selectTool(.pen)
-                },
-                detailAction: {
-                    toolState.selectTool(.pen)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        subpage = .penOptions
-                    }
-                }
-            )
-
-            Divider().padding(.horizontal, Theme.Spacing.medium)
-
-            toolRow(
-                title: "Highlighter",
-                icon: DrawingToolKind.highlighter.systemImageName,
-                isSelected: toolState.activeTool == .highlighter,
-                colorBadge: toolState.highlighterColor.inkDisplayColor(for: colorScheme).opacity(Double(max(toolState.highlighterOpacity, 0.5))),
-                selectAction: {
-                    toolState.selectTool(.highlighter)
-                },
-                detailAction: {
-                    toolState.selectTool(.highlighter)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        subpage = .highlighterOptions
-                    }
-                }
-            )
-
-            Divider().padding(.horizontal, Theme.Spacing.medium)
-
-            toolRow(
-                title: "Rubber",
-                icon: DrawingToolKind.eraser.systemImageName,
-                isSelected: toolState.activeTool == .eraser,
-                colorBadge: nil,
-                selectAction: {
-                    toolState.selectTool(.eraser)
-                },
-                detailAction: {
-                    toolState.selectTool(.eraser)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        subpage = .eraserOptions
-                    }
-                }
-            )
-
-            Divider().padding(.horizontal, Theme.Spacing.medium)
-
-            // Row 4: Ruler toggle
             Button {
                 toolState.toggleRuler()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "ruler")
-                        .font(.subheadline)
-                        .frame(width: 18)
-                        .foregroundStyle(Theme.Ink.primary)
-                    Text("Ruler")
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    if toolState.isRulerActive {
-                        Image(systemName: "checkmark")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Theme.Ink.primary)
-                    }
-                }
-                .padding(.horizontal, Theme.Spacing.small)
-                .padding(.vertical, 7)
-                .contentShape(Rectangle())
+                Image(systemName: "ruler")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(toolState.isRulerActive ? Theme.Ink.onFilled : Theme.Ink.primary)
+                    .frame(width: 36, height: 36)
+                    .background(toolState.isRulerActive ? Theme.Ink.filled : Color.clear, in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .help("Ruler")
+            .accessibilityLabel("Ruler")
+            .accessibilityAddTraits(toolState.isRulerActive ? .isSelected : [])
         }
     }
 
-    private func toolRow(
-        title: String,
-        icon: String,
-        isSelected: Bool,
-        colorBadge: Color?,
-        selectAction: @escaping () -> Void,
-        detailAction: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 0) {
-            Button(action: selectAction) {
-                HStack(spacing: 6) {
-                    Image(systemName: icon)
-                        .font(.subheadline)
-                        .frame(width: 18)
-                        .foregroundStyle(Theme.Ink.primary)
-                    Text(title)
-                        .font(isSelected ? .subheadline.weight(.semibold) : .subheadline)
-                        .foregroundStyle(.primary)
-                    if let colorBadge {
-                        Circle()
-                            .fill(colorBadge)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
-                    }
-                    Spacer()
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(Theme.Ink.primary)
-                    }
+    private func toolButton(_ tool: DrawingToolKind, badge: Color?) -> some View {
+        let isSelected = toolState.activeTool == tool
+        return Button {
+            if isSelected {
+                optionsTool = tool
+            } else {
+                toolState.selectTool(tool)
+            }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                Image(systemName: tool.systemImageName)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isSelected ? Theme.Ink.onFilled : Theme.Ink.primary)
+                    .frame(width: 36, height: 36)
+                    .background(isSelected ? Theme.Ink.filled : Color.clear, in: Circle())
+                if let badge {
+                    Circle()
+                        .fill(badge)
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().strokeBorder(Theme.Ink.paper, lineWidth: 1.5))
+                        .offset(x: -1, y: -1)
                 }
-                .padding(.leading, Theme.Spacing.small)
-                .padding(.vertical, 7)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-
-            Button(action: detailAction) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Rectangle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(isSelected ? "\(tool.displayName) options" : tool.displayName)
+        .accessibilityLabel(tool.displayName)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .popover(
+            isPresented: Binding(
+                get: { optionsTool == tool },
+                set: { if !$0 { optionsTool = nil } }
+            ),
+            arrowEdge: .top
+        ) {
+            Group {
+                switch tool {
+                case .pen: penOptionsView
+                case .highlighter: highlighterOptionsView
+                case .eraser: eraserOptionsView
+                }
             }
-            .buttonStyle(.plain)
-            .help("Configure \(title) options")
+            .frame(width: 230)
+            .padding(.vertical, Theme.Spacing.small)
+            .presentationCompactAdaptation(.popover)
         }
     }
 
@@ -528,23 +398,9 @@ public struct DrawingToolMenuButton: View {
 
     private func subpageHeader(title: String) -> some View {
         HStack {
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    subpage = .root
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                    Text("Tools")
-                }
-                .font(Theme.Fonts.rowSubtitle.weight(.semibold))
-            }
-            Spacer()
             Text(title)
                 .font(Theme.Fonts.rowTitle.weight(.semibold))
             Spacer()
-            // Balance header layout
-            Color.clear.frame(width: 44, height: 1)
         }
         .padding(.top, 4)
     }

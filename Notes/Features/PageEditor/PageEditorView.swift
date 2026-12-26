@@ -3,15 +3,14 @@
 //  Notes
 //
 //  Responsibility: Hosts `PencilCanvasScrollView` for the selected A4
-//  portrait page with slim monochrome chrome (Stage 2):
-//    - Top bar: sidebar toggle, undo/redo, bookmark, notebook title,
-//      then icon-only tool pill (pen/highlighter/rubber/ruler popover),
-//      lasso, paste (when available), insert, saved shapes,
-//      scribble-to-erase, paper, add page.
-//    - Bottom-right: just "page / total".
-//  Every pre-Stage-2 editor feature is preserved; only the chrome
-//  shrank and lost its colour.
-//  Dependencies: SwiftUI, PhotosUI, UIKit, Domain, DesignSystem, LibraryViewModel, PencilCanvasScrollView, DrawingToolMenuButton.
+//  portrait page with mockup chrome (frame 03): flat slim top bar
+//  (sidebar toggle + notebook title left; undo/redo/bookmark right),
+//  one tool row under it with every tool visible (pen, highlighter,
+//  rubber, ruler, lasso, paste when available, insert, saved shapes,
+//  scribble-to-erase, paper, add page), hairline dividers, no
+//  floating pills. Bottom-right: just "page / total".
+//  Every editor feature is preserved; only the chrome changed.
+//  Dependencies: SwiftUI, PhotosUI, UIKit, Domain, DesignSystem, LibraryViewModel, PencilCanvasScrollView, DrawingToolButtons.
 //
 
 import PhotosUI
@@ -79,6 +78,298 @@ public struct PageEditorView: View {
     }
 
     public var body: some View {
+        VStack(spacing: 0) {
+            editorTopBar
+            Divider().overlay(Theme.Ink.hairline)
+            editorToolRow
+            Divider().overlay(Theme.Ink.hairline)
+            canvasView
+        }
+        .background(Theme.Ink.paper)
+        .toolbar(.hidden, for: .navigationBar)
+        .tint(Theme.Ink.primary)
+        .sheet(isPresented: $isPageLinkPickerPresented) {
+            PageLinkPickerSheet(
+                notebooks: viewModel.notebooks,
+                currentPageID: page.id,
+                onSelectPage: { selectedTargetPage, selectedTargetSection, selectedTargetNotebook in
+                    viewModel.insertPageLink(
+                        targetPageID: selectedTargetPage.id,
+                        targetSectionID: selectedTargetSection.id,
+                        targetNotebookID: selectedTargetNotebook.id,
+                        title: selectedTargetPage.title,
+                        on: page.id,
+                        in: section.id,
+                        notebookID: notebook.id
+                    )
+                },
+                onDismiss: {
+                    isPageLinkPickerPresented = false
+                }
+            )
+        }
+        .photosPicker(
+            isPresented: $isPhotoPickerPresented,
+            selection: $selectedPhotoItem,
+            matching: .images
+        )
+        .alert("Save to Shape Library", isPresented: $isSaveShapePromptPresented) {
+            TextField("Shape Name", text: $shapeLabelDraft)
+            Button("Cancel", role: .cancel) {
+                pendingSaveStrokes = nil
+            }
+            Button("Save") {
+                if let payload = pendingSaveStrokes {
+                    let trimmed = shapeLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let finalLabel = trimmed.isEmpty ? "Shape" : trimmed
+                    viewModel.saveToShapeLibrary(
+                        label: finalLabel,
+                        strokeDrawingData: payload.data,
+                        sourceBounds: payload.bounds,
+                        previewPNGData: payload.png,
+                        notebookID: notebook.id
+                    )
+                }
+                pendingSaveStrokes = nil
+            }
+        } message: {
+            Text("Enter a name for this shape to reuse it across your notes.")
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task { @MainActor in
+                defer { selectedPhotoItem = nil }
+                if let rawData = try? await newItem.loadTransferable(type: Data.self),
+                   let uiImage = UIImage(data: rawData) {
+                    let normalizedData = uiImage.pngData() ?? rawData
+                    viewModel.insertImageObject(
+                        imageData: normalizedData,
+                        intrinsicSize: uiImage.size,
+                        on: page.id,
+                        in: section.id,
+                        notebookID: notebook.id
+                    )
+                }
+            }
+        }
+        .onChange(of: viewModel.toolState) { _, _ in
+            // Picking or adjusting an ink tool returns focus to drawing
+            viewModel.selectedObjectID = nil
+            viewModel.isLassoModeActive = false
+        }
+    }
+
+    // MARK: - Flat slim top bar (mockup frame 03, no floating pills)
+
+    private var editorTopBar: some View {
+        HStack(spacing: 4) {
+            iconButton(
+                systemName: "sidebar.left",
+                help: isFullScreen ? "Show sidebar menus" : "Hide sidebars for full-screen writing",
+                action: onToggleFullScreen
+            )
+            Text(notebook.title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.Ink.primary)
+                .lineLimit(1)
+            Spacer()
+            iconButton(systemName: "arrow.uturn.backward", help: "Undo", isEnabled: canUndo) {
+                undoTriggerCount += 1
+            }
+            iconButton(systemName: "arrow.uturn.forward", help: "Redo", isEnabled: canRedo) {
+                redoTriggerCount += 1
+            }
+            iconButton(
+                systemName: page.isBookmarked ? "bookmark.fill" : "bookmark",
+                help: page.isBookmarked ? "Remove bookmark" : "Bookmark this page"
+            ) {
+                viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.small)
+        .frame(height: 44)
+    }
+
+    // MARK: - Tool row: every tool visible at once
+
+    private var editorToolRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                DrawingToolButtons(toolState: $viewModel.toolState, presets: $viewModel.toolSizePresets)
+
+                toolDivider
+
+                iconButton(
+                    systemName: "lasso",
+                    help: "Lasso ink strokes and objects to move, recolour, copy, or cut",
+                    isSelected: viewModel.isLassoModeActive
+                ) {
+                    lassoModeBinding.wrappedValue.toggle()
+                }
+
+                if viewModel.canPasteFromClipboard {
+                    iconButton(systemName: "doc.on.clipboard", help: "Paste copied strokes or objects onto this page") {
+                        viewModel.pasteFromClipboard(on: page.id, in: section.id, notebookID: notebook.id)
+                    }
+                }
+
+                insertMenu
+
+                iconButton(systemName: "square.stack.3d.up", help: "Browse and insert saved diagram shapes from your notebook library") {
+                    isShapeLibraryPresented = true
+                }
+                .popover(isPresented: $isShapeLibraryPresented, arrowEdge: .top) {
+                    ShapeLibraryPopoverView(
+                        viewModel: viewModel,
+                        currentNotebook: notebook,
+                        onPlaceShape: { item in
+                            viewModel.isLassoModeActive = false
+                            viewModel.placeShapeLibraryItem(item, on: page.id, in: section.id, notebookID: notebook.id)
+                        },
+                        onDismiss: { isShapeLibraryPresented = false }
+                    )
+                }
+
+                iconButton(
+                    systemName: viewModel.isScribbleToEraseEnabled ? "scribble.variable" : "scribble",
+                    help: "Toggle Scribble-to-Erase gesture",
+                    isSelected: viewModel.isScribbleToEraseEnabled
+                ) {
+                    viewModel.isScribbleToEraseEnabled.toggle()
+                }
+
+                paperMenu
+
+                iconButton(systemName: "plus", help: "Add a new page below the current page") {
+                    viewModel.createPage(in: section.id, notebookID: notebook.id, afterPageID: page.id)
+                }
+            }
+            .padding(.horizontal, Theme.Spacing.small)
+            .frame(height: 44)
+        }
+    }
+
+    private var toolDivider: some View {
+        Divider()
+            .frame(height: 20)
+            .padding(.horizontal, 4)
+    }
+
+    /// Small flat icon button; selected = filled ink circle, paper icon.
+    private func iconButton(
+        systemName: String,
+        help: String,
+        isSelected: Bool = false,
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isSelected ? Theme.Ink.onFilled : Theme.Ink.primary)
+                .frame(width: 36, height: 36)
+                .background(isSelected ? Theme.Ink.filled : Color.clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.3)
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var insertMenu: some View {
+        Menu {
+            Button {
+                viewModel.isLassoModeActive = false
+                viewModel.insertTextBox(on: page.id, in: section.id, notebookID: notebook.id)
+            } label: {
+                Label("Text Box", systemImage: "character.textbox")
+            }
+            Button {
+                isPhotoPickerPresented = true
+            } label: {
+                Label("Insert Photo…", systemImage: "photo.on.rectangle.angled")
+            }
+            Divider()
+            Section("Tables") {
+                Button {
+                    viewModel.insertTable(rows: 4, columns: 3, hasHeaderRow: true, on: page.id, in: section.id, notebookID: notebook.id)
+                } label: {
+                    Label("Table (3 × 4 - Notes)", systemImage: "tablecells")
+                }
+                Button {
+                    viewModel.insertTable(rows: 5, columns: 2, hasHeaderRow: true, on: page.id, in: section.id, notebookID: notebook.id)
+                } label: {
+                    Label("Table (2 × 5 - Terms)", systemImage: "tablecells")
+                }
+                Button {
+                    viewModel.insertTable(rows: 4, columns: 4, hasHeaderRow: true, on: page.id, in: section.id, notebookID: notebook.id)
+                } label: {
+                    Label("Table (4 × 4 - Grid)", systemImage: "tablecells")
+                }
+            }
+            Divider()
+            Section("Basic Shapes") {
+                ForEach(BasicShapeKind.allCases) { shapeKind in
+                    Button {
+                        viewModel.insertBasicShape(shapeKind, on: page.id, in: section.id, notebookID: notebook.id)
+                    } label: {
+                        Label(shapeKind.displayName, systemImage: shapeKind.systemImageName)
+                    }
+                }
+            }
+            Divider()
+            Section("Page Links") {
+                Button {
+                    isPageLinkPickerPresented = true
+                } label: {
+                    Label("Link to Page…", systemImage: "link.badge.plus")
+                }
+            }
+        } label: {
+            Image(systemName: "plus.square.on.square")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.Ink.primary)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .help("Insert photos, tables, basic shapes, or links to other pages")
+        .accessibilityLabel("Insert")
+    }
+
+    private var paperMenu: some View {
+        Menu {
+            Picker(
+                "Page Paper",
+                selection: Binding<PaperType?>(
+                    get: { page.paperTypeOverride },
+                    set: { newOverride in
+                        viewModel.setPagePaperTypeOverride(id: page.id, in: section.id, notebookID: notebook.id, to: newOverride)
+                    }
+                )
+            ) {
+                Text("Notebook Default (\(notebook.defaultPaperType.displayName))")
+                    .tag(PaperType?.none)
+                Divider()
+                ForEach(PaperType.allCases) { paper in
+                    Label(paper.displayName, systemImage: paper.systemImageName)
+                        .tag(PaperType?.some(paper))
+                }
+            }
+        } label: {
+            Image(systemName: effectivePaper.systemImageName)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.Ink.primary)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .help("Change paper style for this page")
+        .accessibilityLabel("Page paper")
+    }
+
+    private var canvasView: some View {
         PencilCanvasScrollView(
             pageID: page.id,
             paperType: effectivePaper,
@@ -209,307 +500,6 @@ public struct PageEditorView: View {
                 .padding(.bottom, Theme.Spacing.small)
                 .allowsHitTesting(false)
                 .accessibilityLabel("Page \(pageIndicatorLabel)")
-        }
-        .tint(Theme.Ink.primary)
-        .navigationTitle(notebook.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $isPageLinkPickerPresented) {
-            PageLinkPickerSheet(
-                notebooks: viewModel.notebooks,
-                currentPageID: page.id,
-                onSelectPage: { selectedTargetPage, selectedTargetSection, selectedTargetNotebook in
-                    viewModel.insertPageLink(
-                        targetPageID: selectedTargetPage.id,
-                        targetSectionID: selectedTargetSection.id,
-                        targetNotebookID: selectedTargetNotebook.id,
-                        title: selectedTargetPage.title,
-                        on: page.id,
-                        in: section.id,
-                        notebookID: notebook.id
-                    )
-                },
-                onDismiss: {
-                    isPageLinkPickerPresented = false
-                }
-            )
-        }
-        .photosPicker(
-            isPresented: $isPhotoPickerPresented,
-            selection: $selectedPhotoItem,
-            matching: .images
-        )
-        .alert("Save to Shape Library", isPresented: $isSaveShapePromptPresented) {
-            TextField("Shape Name", text: $shapeLabelDraft)
-            Button("Cancel", role: .cancel) {
-                pendingSaveStrokes = nil
-            }
-            Button("Save") {
-                if let payload = pendingSaveStrokes {
-                    let trimmed = shapeLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let finalLabel = trimmed.isEmpty ? "Shape" : trimmed
-                    viewModel.saveToShapeLibrary(
-                        label: finalLabel,
-                        strokeDrawingData: payload.data,
-                        sourceBounds: payload.bounds,
-                        previewPNGData: payload.png,
-                        notebookID: notebook.id
-                    )
-                }
-                pendingSaveStrokes = nil
-            }
-        } message: {
-            Text("Enter a name for this shape to reuse it across your notes.")
-        }
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let newItem else { return }
-            Task { @MainActor in
-                defer { selectedPhotoItem = nil }
-                if let rawData = try? await newItem.loadTransferable(type: Data.self),
-                   let uiImage = UIImage(data: rawData) {
-                    let normalizedData = uiImage.pngData() ?? rawData
-                    viewModel.insertImageObject(
-                        imageData: normalizedData,
-                        intrinsicSize: uiImage.size,
-                        on: page.id,
-                        in: section.id,
-                        notebookID: notebook.id
-                    )
-                }
-            }
-        }
-        .onChange(of: viewModel.toolState) { _, _ in
-            // Picking or adjusting an ink tool returns focus to drawing
-            viewModel.selectedObjectID = nil
-            viewModel.isLassoModeActive = false
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                Button(action: onToggleFullScreen) {
-                    Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .help(isFullScreen ? "Show sidebar menus" : "Hide sidebars for full-screen writing")
-
-                HStack(spacing: 0) {
-                    Button {
-                        undoTriggerCount += 1
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 30, height: 26)
-                    }
-                    .disabled(!canUndo)
-                    .buttonStyle(.plain)
-
-                    Divider()
-                        .frame(height: 14)
-
-                    Button {
-                        redoTriggerCount += 1
-                    } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 30, height: 26)
-                    }
-                    .disabled(!canRedo)
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 3)
-                .background(Theme.Ink.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
-
-                Button {
-                    viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
-                } label: {
-                    Image(systemName: page.isBookmarked ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.Ink.primary)
-                        .frame(width: 30, height: 26)
-                        .background(Theme.Ink.surface, in: Circle())
-                        .overlay(Circle().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
-                }
-                .buttonStyle(.plain)
-                .help(page.isBookmarked ? "Remove bookmark" : "Bookmark this page")
-            }
-
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                // Compact 4-Tool Popover Button (Pen >, Highlighter >, Rubber >, Ruler)
-                DrawingToolMenuButton(toolState: $viewModel.toolState, presets: $viewModel.toolSizePresets)
-
-                // Freehand Lasso Selection Tool
-                Toggle(isOn: lassoModeBinding) {
-                    Label("Lasso", systemImage: "lasso")
-                }
-                .toggleStyle(.button)
-                .labelStyle(.iconOnly)
-                .help("Lasso ink strokes and objects to move, recolour, copy, or cut")
-
-                // Paste Button (enabled whenever strokes or objects are on the clipboard)
-                if viewModel.canPasteFromClipboard {
-                    Button {
-                        viewModel.pasteFromClipboard(
-                            on: page.id,
-                            in: section.id,
-                            notebookID: notebook.id
-                        )
-                    } label: {
-                        Label("Paste", systemImage: "doc.on.clipboard")
-                            .labelStyle(.iconOnly)
-                    }
-                    .help("Paste copied strokes or objects onto this page")
-                }
-
-                // Insert Menu (Text Box, Photos, Tables, Basic Shapes, Page Links)
-                Menu {
-                    Button {
-                        viewModel.isLassoModeActive = false
-                        viewModel.insertTextBox(
-                            on: page.id,
-                            in: section.id,
-                            notebookID: notebook.id
-                        )
-                    } label: {
-                        Label("Text Box", systemImage: "character.textbox")
-                    }
-
-                    Button {
-                        isPhotoPickerPresented = true
-                    } label: {
-                        Label("Insert Photo…", systemImage: "photo.on.rectangle.angled")
-                    }
-
-                    Divider()
-
-                    Section("Tables") {
-                        Button {
-                            viewModel.insertTable(rows: 4, columns: 3, hasHeaderRow: true, on: page.id, in: section.id, notebookID: notebook.id)
-                        } label: {
-                            Label("Table (3 × 4 - Notes)", systemImage: "tablecells")
-                        }
-
-                        Button {
-                            viewModel.insertTable(rows: 5, columns: 2, hasHeaderRow: true, on: page.id, in: section.id, notebookID: notebook.id)
-                        } label: {
-                            Label("Table (2 × 5 - Terms)", systemImage: "tablecells")
-                        }
-
-                        Button {
-                            viewModel.insertTable(rows: 4, columns: 4, hasHeaderRow: true, on: page.id, in: section.id, notebookID: notebook.id)
-                        } label: {
-                            Label("Table (4 × 4 - Grid)", systemImage: "tablecells")
-                        }
-                    }
-
-                    Divider()
-
-                    Section("Basic Shapes") {
-                        ForEach(BasicShapeKind.allCases) { shapeKind in
-                            Button {
-                                viewModel.insertBasicShape(
-                                    shapeKind,
-                                    on: page.id,
-                                    in: section.id,
-                                    notebookID: notebook.id
-                                )
-                            } label: {
-                                Label(shapeKind.displayName, systemImage: shapeKind.systemImageName)
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Section("Page Links") {
-                        Button {
-                            isPageLinkPickerPresented = true
-                        } label: {
-                            Label("Link to Page…", systemImage: "link.badge.plus")
-                        }
-                    }
-                } label: {
-                    Label("Insert", systemImage: "plus.square.on.square")
-                        .labelStyle(.iconOnly)
-                }
-                .help("Insert photos, tables, basic shapes, or links to other pages")
-
-                // Notebook Shape Library Popover Button
-                Button {
-                    isShapeLibraryPresented = true
-                } label: {
-                    Label("Shape Library", systemImage: "square.stack.3d.up")
-                        .labelStyle(.iconOnly)
-                }
-                .help("Browse and insert saved diagram shapes from your notebook library")
-                .popover(isPresented: $isShapeLibraryPresented) {
-                    ShapeLibraryPopoverView(
-                        viewModel: viewModel,
-                        currentNotebook: notebook,
-                        onPlaceShape: { item in
-                            viewModel.isLassoModeActive = false
-                            viewModel.placeShapeLibraryItem(
-                                item,
-                                on: page.id,
-                                in: section.id,
-                                notebookID: notebook.id
-                            )
-                        },
-                        onDismiss: {
-                            isShapeLibraryPresented = false
-                        }
-                    )
-                }
-
-                Toggle(isOn: $viewModel.isScribbleToEraseEnabled) {
-                    Label(
-                        "Scribble to Erase",
-                        systemImage: viewModel.isScribbleToEraseEnabled ? "scribble.variable" : "scribble"
-                    )
-                }
-                .toggleStyle(.button)
-                .labelStyle(.iconOnly)
-                .help("Toggle Scribble-to-Erase gesture")
-
-                Menu {
-                    Picker(
-                        "Page Paper",
-                        selection: Binding<PaperType?>(
-                            get: { page.paperTypeOverride },
-                            set: { newOverride in
-                                viewModel.setPagePaperTypeOverride(
-                                    id: page.id,
-                                    in: section.id,
-                                    notebookID: notebook.id,
-                                    to: newOverride
-                                )
-                            }
-                        )
-                    ) {
-                        Text("Notebook Default (\(notebook.defaultPaperType.displayName))")
-                            .tag(PaperType?.none)
-                        Divider()
-                        ForEach(PaperType.allCases) { paper in
-                            Label(paper.displayName, systemImage: paper.systemImageName)
-                                .tag(PaperType?.some(paper))
-                        }
-                    }
-                } label: {
-                    Label(effectivePaper.displayName, systemImage: effectivePaper.systemImageName)
-                        .labelStyle(.iconOnly)
-                }
-                .help("Change paper style for this page")
-
-                Button {
-                    viewModel.createPage(
-                        in: section.id,
-                        notebookID: notebook.id,
-                        afterPageID: page.id
-                    )
-                } label: {
-                    Label("Add Page Below", systemImage: "plus")
-                        .labelStyle(.iconOnly)
-                }
-                .help("Add a new page below the current page")
-            }
         }
     }
 }

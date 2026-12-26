@@ -140,7 +140,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         scrollView.bouncesZoom = true
         scrollView.showsHorizontalScrollIndicator = true
         scrollView.showsVerticalScrollIndicator = true
-        scrollView.backgroundColor = UIColor.secondarySystemBackground
+        scrollView.backgroundColor = UIColor.systemBackground
         scrollView.onViewportSizeChanged = { [weak coordinator = context.coordinator] newSize in
             coordinator?.handleViewportSizeChanged(newSize)
         }
@@ -150,21 +150,14 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         // Page container at A4 portrait points (595 x 842)
         let pageContainer = PageContainerView(frame: CGRect(origin: .zero, size: PageGeometry.a4Size))
+        // Edge-to-edge page (mockup frame 03): no inset frame,
+        // border, corner radius, or shadow around the paper.
         pageContainer.backgroundColor = UIColor.systemBackground
-        pageContainer.layer.cornerRadius = Theme.CornerRadius.page
-        pageContainer.layer.borderWidth = 1.0
-        pageContainer.layer.borderColor = UIColor.separator.cgColor
-        pageContainer.layer.shadowColor = UIColor.black.cgColor
-        pageContainer.layer.shadowOpacity = 0.15
-        pageContainer.layer.shadowRadius = 14
-        pageContainer.layer.shadowOffset = CGSize(width: 0, height: 6)
 
         // 1. Background paper layer (SwiftUI PaperBackgroundView)
         let paperHost = UIHostingController(rootView: PaperBackgroundView(paperType: paperType))
         paperHost.view.frame = pageContainer.bounds
         paperHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        paperHost.view.layer.cornerRadius = Theme.CornerRadius.page
-        paperHost.view.clipsToBounds = true
         paperHost.view.isUserInteractionEnabled = false
         pageContainer.addSubview(paperHost.view)
 
