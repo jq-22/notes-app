@@ -816,12 +816,6 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 objectsHostingController?.rootView = makeObjectsOverlayView()
             }
 
-            if let canvasView {
-                // Recursive: PencilKit's ink lives in internal
-                // subviews. The SwiftUI hosting layers above only get
-                // their root view set, as before.
-                Self.applyContentScaleFactor(effectiveScale, to: canvasView, recursively: true)
-            }
             if let lassoView = lassoHostingController?.view {
                 Self.applyContentScaleFactor(effectiveScale, to: lassoView)
             }

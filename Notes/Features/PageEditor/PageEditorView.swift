@@ -38,6 +38,7 @@ public struct PageEditorView: View {
     @State private var shapeLabelDraft: String = "Shape"
     @State private var pendingSaveStrokes: (data: Data, bounds: CGRect, png: Data)?
     @State private var sharedPDFURL: SharedPagePDF?
+    @State private var chromeWidth: CGFloat = 0
 
     public init(
         viewModel: LibraryViewModel,
@@ -169,20 +170,33 @@ public struct PageEditorView: View {
 
     /// Single row if it fits (breadcrumb truncates first), otherwise
     /// the top line with the tool pills in a tight row beneath it.
+    /// Uses a single `toolPills` instance driven by measured width
+    /// (instead of `ViewThatFits`, which evaluates 3 copies of the
+    /// popovers and menus on every state update).
+    @ViewBuilder
     private var editorChrome: some View {
-        ViewThatFits(in: .horizontal) {
-            singleRowChrome(breadcrumbMaxWidth: 200)
-            singleRowChrome(breadcrumbMaxWidth: 88)
-            VStack(spacing: 0) {
-                topLine
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    toolPills
-                    Spacer(minLength: 0)
+        Group {
+            if chromeWidth == 0 || chromeWidth >= 820 {
+                singleRowChrome(breadcrumbMaxWidth: 200)
+            } else if chromeWidth >= 700 {
+                singleRowChrome(breadcrumbMaxWidth: 88)
+            } else {
+                VStack(spacing: 0) {
+                    topLine
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        toolPills
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Theme.Spacing.small)
+                    .padding(.bottom, 6)
                 }
-                .padding(.horizontal, Theme.Spacing.small)
-                .padding(.bottom, 6)
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            chromeWidth = newWidth
         }
     }
 
