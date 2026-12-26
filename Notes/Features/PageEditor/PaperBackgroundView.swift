@@ -37,6 +37,8 @@ public struct PaperBackgroundView: View {
     public var body: some View {
         Canvas { context, size in
             guard lineSpacing > 2 else { return }
+            // Guide photo: closely spaced, very faint rules.
+            let ruleSpacing = lineSpacing * 0.68
 
             let hairline = Swift.max(1.0 / effectiveScale, 0.75)
             let marginLineWidth = Swift.max(hairline * 1.5, 1.0)
@@ -47,12 +49,12 @@ public struct PaperBackgroundView: View {
 
             case .lined:
                 var rulesPath = Path()
-                let startY = showMarginLine ? PageGeometry.topMargin : lineSpacing
+                let startY = showMarginLine ? PageGeometry.topMargin : ruleSpacing
                 var y = startY
                 while y < size.height {
                     rulesPath.move(to: CGPoint(x: 0, y: y))
                     rulesPath.addLine(to: CGPoint(x: size.width, y: y))
-                    y += lineSpacing
+                    y += ruleSpacing
                 }
                 context.stroke(rulesPath, with: .color(Theme.Colors.paperRuleLine), lineWidth: hairline)
 
@@ -65,17 +67,17 @@ public struct PaperBackgroundView: View {
 
             case .squared:
                 var gridPath = Path()
-                var x = lineSpacing
+                var x = ruleSpacing
                 while x < size.width {
                     gridPath.move(to: CGPoint(x: x, y: 0))
                     gridPath.addLine(to: CGPoint(x: x, y: size.height))
-                    x += lineSpacing
+                    x += ruleSpacing
                 }
-                var y = lineSpacing
+                var y = ruleSpacing
                 while y < size.height {
                     gridPath.move(to: CGPoint(x: 0, y: y))
                     gridPath.addLine(to: CGPoint(x: size.width, y: y))
-                    y += lineSpacing
+                    y += ruleSpacing
                 }
                 context.stroke(gridPath, with: .color(Theme.Colors.paperRuleLine), lineWidth: hairline)
             }

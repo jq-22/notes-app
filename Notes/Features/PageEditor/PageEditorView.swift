@@ -24,6 +24,7 @@ public struct PageEditorView: View {
     let page: Page
     let isFullScreen: Bool
     let onToggleFullScreen: () -> Void
+    let onBackToLibrary: () -> Void
 
     @State private var canUndo: Bool = false
     @State private var canRedo: Bool = false
@@ -36,6 +37,7 @@ public struct PageEditorView: View {
     @State private var isSaveShapePromptPresented: Bool = false
     @State private var shapeLabelDraft: String = "Shape"
     @State private var pendingSaveStrokes: (data: Data, bounds: CGRect, png: Data)?
+    @State private var sharedPDFURL: SharedPagePDF?
 
     public init(
         viewModel: LibraryViewModel,
@@ -43,7 +45,8 @@ public struct PageEditorView: View {
         section: NoteSection,
         page: Page,
         isFullScreen: Bool = false,
-        onToggleFullScreen: @escaping () -> Void = {}
+        onToggleFullScreen: @escaping () -> Void = {},
+        onBackToLibrary: @escaping () -> Void = {}
     ) {
         self.viewModel = viewModel
         self.notebook = notebook
@@ -51,6 +54,7 @@ public struct PageEditorView: View {
         self.page = page
         self.isFullScreen = isFullScreen
         self.onToggleFullScreen = onToggleFullScreen
+        self.onBackToLibrary = onBackToLibrary
     }
 
     private var effectivePaper: PaperType {
@@ -113,6 +117,10 @@ public struct PageEditorView: View {
             selection: $selectedPhotoItem,
             matching: .images
         )
+        .sheet(item: $sharedPDFURL) { item in
+            ActivityView(activityItems: [item.url])
+                .presentationDetents([.medium, .large])
+        }
         .alert("Save to Shape Library", isPresented: $isSaveShapePromptPresented) {
             TextField("Shape Name", text: $shapeLabelDraft)
             Button("Cancel", role: .cancel) {
@@ -163,16 +171,37 @@ public struct PageEditorView: View {
 
     private var editorTopBar: some View {
         HStack(spacing: 4) {
-            iconButton(
-                systemName: "sidebar.left",
-                help: isFullScreen ? "Show sidebar menus" : "Hide sidebars for full-screen writing",
-                action: onToggleFullScreen
-            )
-            Text(notebook.title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.Ink.primary)
+            Button(action: onBackToLibrary) {
+                HStack(spacing: 2) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Library")
+                        .font(.system(size: 13))
+                }
+                .foregroundStyle(Theme.Ink.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to Library")
+
+            Text("\(notebook.title) / \(section.title) / \(page.title)")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.Ink.secondary)
                 .lineLimit(1)
+                .padding(.leading, 6)
+
             Spacer()
+
+            // Edit mode pill (guide photo). Read arrives with reader
+            // mode in Stage 3; no fake segment until then.
+            Text("Edit")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.Ink.onFilled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .background(Theme.Ink.filled, in: Capsule())
+                .accessibilityLabel("Edit mode")
+
             iconButton(systemName: "arrow.uturn.backward", help: "Undo", isEnabled: canUndo) {
                 undoTriggerCount += 1
             }
@@ -185,20 +214,68 @@ public struct PageEditorView: View {
             ) {
                 viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
             }
+            iconButton(systemName: "square.and.arrow.up", help: "Share page as PDF") {
+                sharePageAsPDF()
+            }
+            Menu {
+                Button {
+                    viewModel.createPage(in: section.id, notebookID: notebook.id, afterPageID: page.id)
+                } label: {
+                    Label("Add Page Below", systemImage: "plus")
+                }
+                Button {
+                    viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
+                } label: {
+                    Label(page.isBookmarked ? "Remove Bookmark" : "Bookmark Page", systemImage: "bookmark")
+                }
+                Button(action: onToggleFullScreen) {
+                    Label(
+                        isFullScreen ? "Show Sidebars" : "Hide Sidebars",
+                        systemImage: "sidebar.left"
+                    )
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.Ink.primary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .help("More")
+            .accessibilityLabel("More")
         }
         .padding(.horizontal, Theme.Spacing.small)
-        .frame(height: 44)
+        .frame(height: 40)
+    }
+
+    private func sharePageAsPDF() {
+        viewModel.flushPendingDrawings()
+        let input = ExportablePageInput(
+            page: page,
+            effectivePaperType: effectivePaper,
+            drawingData: viewModel.loadDrawingData(for: page.id)
+        )
+        do {
+            let url = try PagePDFExporter.exportPDF(
+                pages: [input],
+                fileNameTitle: page.title,
+                assetDataProvider: { viewModel.loadAssetData(for: $0) }
+            )
+            sharedPDFURL = SharedPagePDF(url: url)
+        } catch {
+            viewModel.activeErrorMessage = "Could not generate PDF: \(error.localizedDescription)"
+        }
     }
 
     // MARK: - Tool row: every tool visible at once
 
     private var editorToolRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+
+            // Drawing group
             HStack(spacing: 2) {
                 DrawingToolButtons(toolState: $viewModel.toolState, presets: $viewModel.toolSizePresets)
-
-                toolDivider
-
                 iconButton(
                     systemName: "lasso",
                     help: "Lasso ink strokes and objects to move, recolour, copy, or cut",
@@ -206,15 +283,26 @@ public struct PageEditorView: View {
                 ) {
                     lassoModeBinding.wrappedValue.toggle()
                 }
+                iconButton(
+                    systemName: viewModel.isScribbleToEraseEnabled ? "scribble.variable" : "scribble",
+                    help: "Toggle Scribble-to-Erase gesture",
+                    isSelected: viewModel.isScribbleToEraseEnabled
+                ) {
+                    viewModel.isScribbleToEraseEnabled.toggle()
+                }
+            }
+            .padding(4)
+            .background(Theme.Ink.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
 
+            // Page group
+            HStack(spacing: 2) {
                 if viewModel.canPasteFromClipboard {
                     iconButton(systemName: "doc.on.clipboard", help: "Paste copied strokes or objects onto this page") {
                         viewModel.pasteFromClipboard(on: page.id, in: section.id, notebookID: notebook.id)
                     }
                 }
-
                 insertMenu
-
                 iconButton(systemName: "square.stack.3d.up", help: "Browse and insert saved diagram shapes from your notebook library") {
                     isShapeLibraryPresented = true
                 }
@@ -229,24 +317,19 @@ public struct PageEditorView: View {
                         onDismiss: { isShapeLibraryPresented = false }
                     )
                 }
-
-                iconButton(
-                    systemName: viewModel.isScribbleToEraseEnabled ? "scribble.variable" : "scribble",
-                    help: "Toggle Scribble-to-Erase gesture",
-                    isSelected: viewModel.isScribbleToEraseEnabled
-                ) {
-                    viewModel.isScribbleToEraseEnabled.toggle()
-                }
-
                 paperMenu
-
                 iconButton(systemName: "plus", help: "Add a new page below the current page") {
                     viewModel.createPage(in: section.id, notebookID: notebook.id, afterPageID: page.id)
                 }
             }
-            .padding(.horizontal, Theme.Spacing.small)
-            .frame(height: 44)
+            .padding(4)
+            .background(Theme.Ink.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
+
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, Theme.Spacing.small)
+        .padding(.vertical, 6)
     }
 
     private var toolDivider: some View {
@@ -496,10 +579,25 @@ public struct PageEditorView: View {
                 .font(.caption2)
                 .foregroundStyle(Theme.Ink.secondary)
                 .monospacedDigit()
-                .padding(.trailing, Theme.Spacing.medium)
-                .padding(.bottom, Theme.Spacing.small)
+                .padding(.trailing, 20)
+                .padding(.bottom, 12)
                 .allowsHitTesting(false)
                 .accessibilityLabel("Page \(pageIndicatorLabel)")
         }
     }
+}
+
+private struct SharedPagePDF: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ActivityView: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

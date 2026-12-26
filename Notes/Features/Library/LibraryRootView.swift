@@ -618,6 +618,11 @@ public struct LibraryRootView: View {
                     withAnimation {
                         columnVisibility = (columnVisibility == .detailOnly) ? .doubleColumn : .detailOnly
                     }
+                },
+                onBackToLibrary: {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        isNotebookOpen = false
+                    }
                 }
             )
         } else {

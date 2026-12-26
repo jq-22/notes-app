@@ -52,13 +52,13 @@ public enum PageGeometry {
     /// Left margin line x-offset on lined paper.
     public static let leftMarginOffset: CGFloat = 64
 
-    /// Page fills the editor width edge-to-edge at fit-width (mockup
-    /// frame 03): no inset frame around the page.
-    public static let viewportPadding: CGFloat = 0
+    /// Page fills the editor width at fit-width with a slight inset
+    /// and subtle rounded hairline border (guide photo, screen 03).
+    public static let viewportPadding: CGFloat = 10
     /// Relative tolerance within which pinch-zoom automatically snaps to the fit-width scale.
     public static let fitWidthSnapRelativeTolerance: CGFloat = 0.08
 
-    /// Computes the zoom scale that makes the A4 page fill the available horizontal viewport width (minus `padding` on each side; zero by default, edge-to-edge).
+    /// Computes the zoom scale that makes the A4 page fill the available horizontal viewport width (minus `padding` on each side).
     public static func fitWidthZoomScale(forViewportWidth viewportWidth: CGFloat, padding: CGFloat = viewportPadding) -> CGFloat {
         let usableWidth = max(viewportWidth - (padding * 2), a4Width * 0.5)
         return max(0.5, usableWidth / a4Width)
@@ -73,7 +73,7 @@ public enum PageGeometry {
     }
 
     /// Editing-mode minimum zoom: the page width maps to the available
-    /// editor width (edge-to-edge). The page can never be zoomed out
+    /// editor width (minus slight inset). The page can never be zoomed out
     /// smaller than fit-width while editing; zooming in is unrestricted
     /// (up to the scroll view maximum). Recompute on rotation/resize.
     /// Reader mode (Stage 3) will fit the whole page instead.

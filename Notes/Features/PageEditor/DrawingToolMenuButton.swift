@@ -325,31 +325,34 @@ public struct DrawingToolButtons: View {
     ) -> some View {
         let sizes = presets.sizes(for: tool)
         let selected = presets.selectedIndex(for: tool, width: width)
-        let dotDiameters: [CGFloat] = [8, 13, 19]
-        return HStack(alignment: .top, spacing: 0) {
+        let dotDiameters: [CGFloat] = [7, 11, 16]
+        return HStack(spacing: 8) {
             ForEach(Array(sizes.enumerated()), id: \.offset) { index, size in
+                let isSelected = selected == index
                 Button {
                     select(size)
                 } label: {
-                    VStack(spacing: 3) {
-                        ZStack {
-                            if selected == index {
-                                Circle()
-                                    .stroke(Theme.Ink.primary, lineWidth: 1.5)
-                                    .frame(width: 30, height: 30)
-                            }
-                            Circle()
-                                .fill(Theme.Ink.primary)
-                                .frame(width: dotDiameters[index], height: dotDiameters[index])
-                        }
-                        .frame(width: 32, height: 32)
-                        Text(selected == index ? "\(Self.ptLabel(size)) pt" : " ")
+                    VStack(spacing: 4) {
+                        Circle()
+                            .fill(isSelected ? Theme.Ink.onFilled : Theme.Ink.primary)
+                            .frame(width: dotDiameters[index], height: dotDiameters[index])
+                            .frame(height: 18)
+                        Text(isSelected ? "\(Self.ptLabel(size)) pt" : " ")
                             .font(.system(size: 9))
-                            .foregroundStyle(Theme.Ink.secondary)
+                            .foregroundStyle(isSelected ? Theme.Ink.onFilled : Theme.Ink.secondary)
                             .monospacedDigit()
                     }
                     .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+                    .padding(.vertical, 7)
+                    .background(
+                        isSelected ? Theme.Ink.filled : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 9)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(Self.ptLabel(size)) pt")

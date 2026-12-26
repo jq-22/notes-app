@@ -150,9 +150,13 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         // Page container at A4 portrait points (595 x 842)
         let pageContainer = PageContainerView(frame: CGRect(origin: .zero, size: PageGeometry.a4Size))
-        // Edge-to-edge page (mockup frame 03): no inset frame,
-        // border, corner radius, or shadow around the paper.
+        // Guide photo: page slightly inset with a subtle rounded
+        // hairline border; no shadow, no grey frame.
         pageContainer.backgroundColor = UIColor.systemBackground
+        pageContainer.layer.cornerRadius = 8
+        pageContainer.layer.borderWidth = 1.0
+        pageContainer.layer.borderColor = UIColor.separator.cgColor
+        pageContainer.clipsToBounds = false
 
         // 1. Background paper layer (SwiftUI PaperBackgroundView)
         let paperHost = UIHostingController(rootView: PaperBackgroundView(paperType: paperType))
