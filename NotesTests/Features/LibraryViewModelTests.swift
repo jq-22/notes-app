@@ -113,6 +113,27 @@ struct LibraryViewModelTests {
         #expect(store.storedNotebooks.first?.coverStyle == .minimalLine)
     }
 
+    @Test("Setting cover drawing persists; clearing it persists nil")
+    func setNotebookCoverDrawingPersists() {
+        let store = InMemoryPageStore()
+        let vm = LibraryViewModel(store: store)
+        let notebook = vm.createNotebook(title: "Covers", defaultPaperType: .lined)
+        #expect(vm.notebooks.first?.coverDrawingData == nil)
+
+        let ink = Data([0x0A, 0x0B])
+        vm.setNotebookCoverDrawing(id: notebook.id, data: ink)
+        #expect(vm.notebooks.first?.coverDrawingData == ink)
+        #expect(store.storedNotebooks.first?.coverDrawingData == ink)
+
+        vm.setNotebookCoverDrawing(id: notebook.id, data: nil)
+        #expect(vm.notebooks.first?.coverDrawingData == nil)
+        #expect(store.storedNotebooks.first?.coverDrawingData == nil)
+
+        // Unknown id is a safe no-op.
+        vm.setNotebookCoverDrawing(id: UUID(), data: ink)
+        #expect(vm.notebooks.first?.coverDrawingData == nil)
+    }
+
     @Test("Creating a notebook 'Test' with two sections and mixed paper types persists and restores cleanly")
     func createStructureAndRestore() throws {
         let store = InMemoryPageStore()

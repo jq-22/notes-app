@@ -83,12 +83,16 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var isFavourite: Bool
     /// Front-cover design shown in the library grid.
     public var coverStyle: NotebookCoverStyle
+    /// User-drawn front-cover ink (`PKDrawing` data in the fixed
+    /// 576×800 cover coordinate space), drawn over the cover art.
+    /// Nil for notebooks that have never had their cover drawn on.
+    public var coverDrawingData: Data?
 
     /// Total pages across all sections.
     public var pageCount: Int { sections.reduce(0) { $0 + $1.pages.count } }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, defaultPaperType, sections, createdAt, updatedAt, isFavourite, coverStyle
+        case id, title, defaultPaperType, sections, createdAt, updatedAt, isFavourite, coverStyle, coverDrawingData
     }
 
     /// Tolerant decoding: notebooks.json written before `isFavourite` (or the
@@ -109,6 +113,8 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         let rawCoverStyle = try container.decodeIfPresent(String.self, forKey: .coverStyle)
         coverStyle = rawCoverStyle.flatMap(NotebookCoverStyle.init(persistedRawValue:))
             ?? NotebookCoverStyle.deterministic(for: id)
+        // Legacy notebooks.json has no cover drawing: nil.
+        coverDrawingData = try container.decodeIfPresent(Data.self, forKey: .coverDrawingData)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -121,6 +127,7 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         try container.encode(updatedAt, forKey: .updatedAt)
         try container.encode(isFavourite, forKey: .isFavourite)
         try container.encode(coverStyle, forKey: .coverStyle)
+        try container.encodeIfPresent(coverDrawingData, forKey: .coverDrawingData)
     }
 
     public init(
@@ -131,7 +138,8 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         isFavourite: Bool = false,
-        coverStyle: NotebookCoverStyle? = nil
+        coverStyle: NotebookCoverStyle? = nil,
+        coverDrawingData: Data? = nil
     ) {
         self.id = id
         self.title = Self.sanitizedTitle(title)
@@ -141,6 +149,7 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.updatedAt = updatedAt
         self.isFavourite = isFavourite
         self.coverStyle = coverStyle ?? NotebookCoverStyle.deterministic(for: id)
+        self.coverDrawingData = coverDrawingData
     }
 
     public mutating func setFavourite(_ favourite: Bool) {
@@ -151,6 +160,11 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
 
     public mutating func setCoverStyle(_ style: NotebookCoverStyle, now: Date = Date()) {
         coverStyle = style
+        updatedAt = now
+    }
+
+    public mutating func setCoverDrawingData(_ data: Data?, now: Date = Date()) {
+        coverDrawingData = data
         updatedAt = now
     }
 

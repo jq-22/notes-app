@@ -52,8 +52,9 @@ public enum PageGeometry {
     /// Left margin line x-offset on lined paper.
     public static let leftMarginOffset: CGFloat = 64
 
-    /// Small breathing margin around the page when fitting or snapping to screen width.
-    public static let viewportPadding: CGFloat = 24
+    /// Page fills the editor width at fit-width with a slight inset
+    /// and subtle rounded hairline border (guide photo, screen 03).
+    public static let viewportPadding: CGFloat = 10
     /// Relative tolerance within which pinch-zoom automatically snaps to the fit-width scale.
     public static let fitWidthSnapRelativeTolerance: CGFloat = 0.08
 
@@ -71,20 +72,38 @@ public enum PageGeometry {
         return max(0.5, min(usableWidth / a4Width, usableHeight / a4Height))
     }
 
-    /// Computes the default initial zoom scale for a given viewport size:
-    /// - In portrait (`height >= width`), fits the page width so the page fills the iPad screen cleanly.
-    /// - In landscape (`width > height`), fits the whole page if needed or uses a comfortable width scale (`>= 1.15x`) so the page isn't a tiny box in the middle.
+    /// Editing-mode minimum zoom: the page width maps to the available
+    /// editor width (minus slight inset). The page can never be zoomed out
+    /// smaller than fit-width while editing; zooming in is unrestricted
+    /// (up to the scroll view maximum). Recompute on rotation/resize.
+    /// Reader mode (Stage 3) will fit the whole page instead.
+    public static func editingMinimumZoomScale(forViewportWidth viewportWidth: CGFloat, padding: CGFloat = viewportPadding) -> CGFloat {
+        fitWidthZoomScale(forViewportWidth: viewportWidth, padding: padding)
+    }
+
+    /// Editing opens at fit-width in both orientations.
     public static func defaultInitialZoomScale(forViewportSize viewportSize: CGSize, padding: CGFloat = viewportPadding) -> CGFloat {
         guard viewportSize.width > 0, viewportSize.height > 0 else { return 1.0 }
-        let fitWidth = fitWidthZoomScale(forViewportWidth: viewportSize.width, padding: padding)
-        if viewportSize.height >= viewportSize.width {
-            // Portrait: snap straight to fit-width
-            return fitWidth
-        } else {
-            // Landscape: fill the vertical height comfortably (or at least 1.15x) without exceeding fitWidth
-            let fitHeight = max(viewportSize.height - (padding * 2), a4Height * 0.5) / a4Height
-            return min(fitWidth, max(fitHeight, 1.15))
+        return editingMinimumZoomScale(forViewportWidth: viewportSize.width, padding: padding)
+    }
+
+    /// Zoom after a viewport resize (rotation, split-view change):
+    /// a page sitting at the old fit-width follows the new fit-width;
+    /// a page zoomed in keeps its scale unless the new minimum is
+    /// larger, in which case it clamps up to the new fit-width.
+    public static func zoomScaleAfterResize(
+        currentZoom: CGFloat,
+        previousViewportWidth: CGFloat,
+        newViewportWidth: CGFloat,
+        padding: CGFloat = viewportPadding
+    ) -> CGFloat {
+        let newMinimum = editingMinimumZoomScale(forViewportWidth: newViewportWidth, padding: padding)
+        let wasAtFitWidth = previousViewportWidth > 0
+            && abs(currentZoom - editingMinimumZoomScale(forViewportWidth: previousViewportWidth, padding: padding)) < 0.02
+        if wasAtFitWidth {
+            return newMinimum
         }
+        return max(currentZoom, newMinimum)
     }
 
     /// If `zoomScale` is within `fitWidthSnapRelativeTolerance` (±8%) of `fitWidthScale`, returns `fitWidthScale`; otherwise returns `zoomScale`.

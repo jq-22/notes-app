@@ -64,15 +64,16 @@ public enum Theme {
         public static let paperRuleLine = Color(
             uiColor: UIColor { trait in
                 trait.userInterfaceStyle == .dark
-                    ? UIColor(white: 1.0, alpha: 0.38)
-                    : UIColor(white: 0.0, alpha: 0.18)
+                    ? UIColor(white: 1.0, alpha: 0.13)
+                    : UIColor(white: 0.0, alpha: 0.10)
             }
         )
+        /// Monochrome faint margin line (mockup: no red).
         public static let paperMarginLine = Color(
             uiColor: UIColor { trait in
                 trait.userInterfaceStyle == .dark
-                    ? UIColor.systemRed.withAlphaComponent(0.60)
-                    : UIColor.systemRed.withAlphaComponent(0.30)
+                    ? UIColor(white: 1.0, alpha: 0.16)
+                    : UIColor(white: 0.0, alpha: 0.14)
             }
         )
         public static let selectedThumbnailBorder = Color.accentColor
@@ -238,4 +239,34 @@ public struct MonochromeToggleStyle: ToggleStyle {
 
 public extension ToggleStyle where Self == MonochromeToggleStyle {
     static var monochrome: MonochromeToggleStyle { MonochromeToggleStyle() }
+}
+
+// MARK: - Appearance Preference
+
+/// System / Light / Dark, chosen in Settings (Stage 2). Strict
+/// black-and-white either way; light is the exact inverse of dark.
+public enum AppearancePreference: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    public static let defaultsKey = "Notes.appearancePreference"
 }

@@ -2,12 +2,13 @@
 //  DrawingToolMenuButton.swift
 //  Notes
 //
-//  Responsibility: Compact toolbar button showing the current tool icon and colour badge.
-//  Tapping opens the 4-row popover menu from the owner's sketch:
-//    1. Pen >          (selects Pen; '>' opens size, opacity, and colour submenu)
-//    2. Highlighter >  (selects Highlighter; '>' opens size, opacity, and colour submenu)
-//    3. Rubber >       (selects Rubber/Eraser; '>' opens Object/Stroke vs Pixel + size submenu)
-//    4. Ruler          (toggles PencilKit's native ruler overlay on/off)
+//  Responsibility: Writing-tool buttons for the editor tool row —
+//  pen, highlighter, rubber, ruler all visible at once (mockup
+//  frame 03). Tap selects; tap the selected tool again for its
+//  icon-led options popover (colour dots, three preset size dots,
+//  pen − value + stepper / fine slider, opacity droplet;
+//  rubber: Object/Pixel + presets).
+//  No explanatory text.
 //  Dependencies: SwiftUI, UIKit, Domain (DrawingToolState, InkColorPreset), DesignSystem (Theme).
 //
 
@@ -148,387 +149,296 @@ extension PKDrawing {
     }
 }
 
-public struct DrawingToolMenuButton: View {
+/// All writing tools visible at once in the editor tool row (mockup
+/// frame 03): pen, highlighter, rubber, ruler. Tap a tool to select
+/// it; tap the selected tool again to open its icon-led options
+/// popover (colour dots, three preset dots, opacity). Selected tool
+/// is a small filled ink circle with a paper-colour icon.
+public struct DrawingToolButtons: View {
     @Binding var toolState: DrawingToolState
+    @Binding var presets: ToolSizePresets
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var isPopoverPresented = false
-    @State private var subpage: Subpage = .root
+    @State private var optionsTool: DrawingToolKind?
 
-    private enum Subpage: Equatable {
-        case root
-        case penOptions
-        case highlighterOptions
-        case eraserOptions
-    }
-
-    public init(toolState: Binding<DrawingToolState>) {
+    public init(toolState: Binding<DrawingToolState>, presets: Binding<ToolSizePresets>) {
         self._toolState = toolState
-    }
-
-    private var activeIndicatorColor: Color {
-        switch toolState.activeTool {
-        case .pen:
-            return toolState.penColor.inkDisplayColor(for: colorScheme).opacity(Double(toolState.penOpacity))
-        case .highlighter:
-            return toolState.highlighterColor.inkDisplayColor(for: colorScheme).opacity(Double(max(toolState.highlighterOpacity, 0.5)))
-        case .eraser:
-            return .secondary
-        }
+        self._presets = presets
     }
 
     public var body: some View {
-        Button {
-            subpage = .root
-            isPopoverPresented.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: toolState.activeTool.systemImageName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+        HStack(spacing: 2) {
+            toolButton(.pen, badge: toolState.penColor.inkDisplayColor(for: colorScheme).opacity(Double(toolState.penOpacity)))
+            toolButton(.highlighter, badge: toolState.highlighterColor.inkDisplayColor(for: colorScheme).opacity(Double(max(toolState.highlighterOpacity, 0.5))))
+            toolButton(.eraser, badge: nil)
 
-                Circle()
-                    .fill(activeIndicatorColor)
-                    .frame(width: 10, height: 10)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.0))
-
-                if toolState.isRulerActive {
-                    Image(systemName: "ruler")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                }
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
+            Button {
+                toolState.toggleRuler()
+            } label: {
+                Image(systemName: "ruler")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(toolState.isRulerActive ? Theme.Ink.onFilled : Theme.Ink.primary)
+                    .frame(width: 36, height: 36)
+                    .background(toolState.isRulerActive ? Theme.Ink.filled : Color.clear, in: Circle())
+                    .contentShape(Circle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1.0))
+            .buttonStyle(.plain)
+            .help("Ruler")
+            .accessibilityLabel("Ruler")
+            .accessibilityAddTraits(toolState.isRulerActive ? .isSelected : [])
+        }
+    }
+
+    private func toolButton(_ tool: DrawingToolKind, badge: Color?) -> some View {
+        let isSelected = toolState.activeTool == tool
+        return Button {
+            if isSelected {
+                optionsTool = tool
+            } else {
+                toolState.selectTool(tool)
+            }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                Image(systemName: tool.systemImageName)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isSelected ? Theme.Ink.onFilled : Theme.Ink.primary)
+                    .frame(width: 36, height: 36)
+                    .background(isSelected ? Theme.Ink.filled : Color.clear, in: Circle())
+                if let badge {
+                    Circle()
+                        .fill(badge)
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().strokeBorder(Theme.Ink.paper, lineWidth: 1.5))
+                        .offset(x: -1, y: -1)
+                }
+            }
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("Drawing Tools (\(toolState.activeTool.displayName))")
-        .popover(isPresented: $isPopoverPresented, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 0) {
-                switch subpage {
-                case .root:
-                    rootMenuView
-                case .penOptions:
-                    penOptionsView
-                case .highlighterOptions:
-                    highlighterOptionsView
-                case .eraserOptions:
-                    eraserOptionsView
+        .help(isSelected ? "\(tool.displayName) options" : tool.displayName)
+        .accessibilityLabel(tool.displayName)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .popover(
+            isPresented: Binding(
+                get: { optionsTool == tool },
+                set: { if !$0 { optionsTool = nil } }
+            ),
+            arrowEdge: .top
+        ) {
+            Group {
+                switch tool {
+                case .pen: penOptionsView
+                case .highlighter: highlighterOptionsView
+                case .eraser: eraserOptionsView
                 }
             }
-            .frame(width: 195)
-            .padding(.vertical, 6)
+            .frame(width: 230)
+            .padding(.vertical, Theme.Spacing.small)
             .presentationCompactAdaptation(.popover)
         }
     }
 
-    // MARK: - Root 4-Row Menu (Pen >, Highlighter >, Rubber >, Ruler)
-
-    private var rootMenuView: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            toolRow(
-                title: "Pen",
-                icon: DrawingToolKind.pen.systemImageName,
-                isSelected: toolState.activeTool == .pen,
-                colorBadge: toolState.penColor.inkDisplayColor(for: colorScheme).opacity(Double(toolState.penOpacity)),
-                selectAction: {
-                    toolState.selectTool(.pen)
-                },
-                detailAction: {
-                    toolState.selectTool(.pen)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        subpage = .penOptions
-                    }
-                }
-            )
-
-            Divider().padding(.horizontal, Theme.Spacing.medium)
-
-            toolRow(
-                title: "Highlighter",
-                icon: DrawingToolKind.highlighter.systemImageName,
-                isSelected: toolState.activeTool == .highlighter,
-                colorBadge: toolState.highlighterColor.inkDisplayColor(for: colorScheme).opacity(Double(max(toolState.highlighterOpacity, 0.5))),
-                selectAction: {
-                    toolState.selectTool(.highlighter)
-                },
-                detailAction: {
-                    toolState.selectTool(.highlighter)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        subpage = .highlighterOptions
-                    }
-                }
-            )
-
-            Divider().padding(.horizontal, Theme.Spacing.medium)
-
-            toolRow(
-                title: "Rubber",
-                icon: DrawingToolKind.eraser.systemImageName,
-                isSelected: toolState.activeTool == .eraser,
-                colorBadge: nil,
-                selectAction: {
-                    toolState.selectTool(.eraser)
-                },
-                detailAction: {
-                    toolState.selectTool(.eraser)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        subpage = .eraserOptions
-                    }
-                }
-            )
-
-            Divider().padding(.horizontal, Theme.Spacing.medium)
-
-            // Row 4: Ruler toggle
-            Button {
-                toolState.toggleRuler()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "ruler")
-                        .font(.subheadline)
-                        .frame(width: 18)
-                        .foregroundStyle(toolState.isRulerActive ? Color.accentColor : Color.primary)
-                    Text("Ruler")
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    if toolState.isRulerActive {
-                        Image(systemName: "checkmark")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tint)
-                    }
-                }
-                .padding(.horizontal, Theme.Spacing.small)
-                .padding(.vertical, 7)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func toolRow(
-        title: String,
-        icon: String,
-        isSelected: Bool,
-        colorBadge: Color?,
-        selectAction: @escaping () -> Void,
-        detailAction: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 0) {
-            Button(action: selectAction) {
-                HStack(spacing: 6) {
-                    Image(systemName: icon)
-                        .font(.subheadline)
-                        .frame(width: 18)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    Text(title)
-                        .font(isSelected ? .subheadline.weight(.semibold) : .subheadline)
-                        .foregroundStyle(.primary)
-                    if let colorBadge {
-                        Circle()
-                            .fill(colorBadge)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
-                    }
-                    Spacer()
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.tint)
-                    }
-                }
-                .padding(.leading, Theme.Spacing.small)
-                .padding(.vertical, 7)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button(action: detailAction) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Configure \(title) options")
-        }
-    }
-
-    // MARK: - Subpage: Pen Options (Colour, Size, Opacity)
+    // MARK: - Subpage: Pen Options (colour dots, preset dots, opacity)
 
     private var penOptionsView: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             subpageHeader(title: "Pen")
-
             colorSwatchesGrid(selected: $toolState.penColor)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Size")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int(toolState.penWidth.rounded())) pt")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.penWidth },
-                        set: { toolState.setPenWidth($0) }
-                    ),
-                    in: DrawingToolState.widthRange,
-                    step: 0.5
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Opacity")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int((toolState.penOpacity * 100).rounded()))%")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.penOpacity },
-                        set: { toolState.setPenOpacity($0) }
-                    ),
-                    in: DrawingToolState.opacityRange,
-                    step: 0.05
-                )
-            }
+            presetSizeRow(tool: .pen, width: toolState.penWidth) { toolState.setPenWidth($0) }
+            penWidthStepper
+            opacityRow(
+                value: Binding(get: { toolState.penOpacity }, set: { toolState.setPenOpacity($0) })
+            )
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.bottom, Theme.Spacing.small)
     }
 
-    // MARK: - Subpage: Highlighter Options (Colour, Size, Opacity)
+    // MARK: - Subpage: Highlighter Options
 
     private var highlighterOptionsView: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             subpageHeader(title: "Highlighter")
-
             colorSwatchesGrid(selected: $toolState.highlighterColor)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Size")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int(toolState.highlighterWidth.rounded())) pt")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.highlighterWidth },
-                        set: { toolState.setHighlighterWidth($0) }
-                    ),
-                    in: DrawingToolState.highlighterWidthRange,
-                    step: 1.0
-                )
+            presetSizeRow(tool: .highlighter, width: toolState.highlighterWidth) {
+                toolState.setHighlighterWidth($0)
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Opacity")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int((toolState.highlighterOpacity * 100).rounded()))%")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.highlighterOpacity },
-                        set: { toolState.setHighlighterOpacity($0) }
-                    ),
-                    in: DrawingToolState.opacityRange,
-                    step: 0.05
+            fineSizeSlider(
+                value: Binding(
+                    get: { toolState.highlighterWidth },
+                    set: { toolState.setHighlighterWidth($0) }
+                ),
+                range: DrawingToolState.highlighterWidthRange,
+                step: 1.0
+            )
+            opacityRow(
+                value: Binding(
+                    get: { toolState.highlighterOpacity },
+                    set: { toolState.setHighlighterOpacity($0) }
                 )
-            }
+            )
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.bottom, Theme.Spacing.small)
     }
 
-    // MARK: - Subpage: Rubber / Eraser Options (Object/Stroke vs Pixel + Size)
+    // MARK: - Subpage: Rubber Options (Object/Pixel + preset dots)
 
     private var eraserOptionsView: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             subpageHeader(title: "Rubber")
 
-            Picker("Eraser Mode", selection: $toolState.eraserMode) {
-                Text("Object / Stroke").tag(EraserMode.object)
+            Picker("Rubber Mode", selection: $toolState.eraserMode) {
+                Text("Object").tag(EraserMode.object)
                 Text("Pixel").tag(EraserMode.pixel)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
 
-            if toolState.eraserMode == .pixel {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Eraser Size")
-                            .font(Theme.Fonts.rowSubtitle)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int(toolState.eraserWidth.rounded())) pt")
-                            .font(Theme.Fonts.rowSubtitle)
-                            .monospacedDigit()
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { toolState.eraserWidth },
-                            set: { toolState.setEraserWidth($0) }
-                        ),
-                        in: DrawingToolState.eraserWidthRange,
-                        step: 1.0
-                    )
+            presetSizeRow(tool: .eraser, width: toolState.eraserWidth) {
+                toolState.setEraserWidth($0)
+                if toolState.eraserMode == .object {
+                    toolState.eraserMode = .pixel
                 }
-            } else {
-                Text("Touches any part of a stroke to erase the whole stroke at once.")
-                    .font(Theme.Fonts.rowSubtitle)
-                    .foregroundStyle(.secondary)
             }
+            fineSizeSlider(
+                value: Binding(get: { toolState.eraserWidth }, set: { toolState.setEraserWidth($0) }),
+                range: DrawingToolState.eraserWidthRange,
+                step: 1.0
+            )
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.bottom, Theme.Spacing.small)
+    }
+
+    // MARK: - Preset dots / sliders (icon-led, no explanatory text)
+
+    /// Three preset size dots; the selected one is ringed with its pt
+    /// value tiny underneath. Values are edited in Settings.
+    private func presetSizeRow(
+        tool: DrawingToolKind,
+        width: CGFloat,
+        select: @escaping (CGFloat) -> Void
+    ) -> some View {
+        let sizes = presets.sizes(for: tool)
+        let selected = presets.selectedIndex(for: tool, width: width)
+        let dotDiameters: [CGFloat] = [7, 11, 16]
+        return HStack(spacing: 8) {
+            ForEach(Array(sizes.enumerated()), id: \.offset) { index, size in
+                let isSelected = selected == index
+                Button {
+                    select(size)
+                } label: {
+                    VStack(spacing: 4) {
+                        Circle()
+                            .fill(isSelected ? Theme.Ink.onFilled : Theme.Ink.primary)
+                            .frame(width: dotDiameters[index], height: dotDiameters[index])
+                            .frame(height: 18)
+                        Text(isSelected ? "\(Self.ptLabel(size)) pt" : " ")
+                            .font(.system(size: 9))
+                            .foregroundStyle(isSelected ? Theme.Ink.onFilled : Theme.Ink.secondary)
+                            .monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(
+                        isSelected ? Theme.Ink.filled : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 9)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(Self.ptLabel(size)) pt")
+                .help("\(Self.ptLabel(size)) pt")
+            }
+        }
+    }
+
+    /// − value + pen width: 0.1 pt steps from 0.1 to 2.0, then 1 pt.
+    private var penWidthStepper: some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Button {
+                toolState.setPenWidth(DrawingToolState.penWidthSteppingDown(from: toolState.penWidth))
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 36, height: 32)
+                    .overlay(Circle().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(toolState.penWidth <= DrawingToolState.widthRange.lowerBound)
+            .opacity(toolState.penWidth <= DrawingToolState.widthRange.lowerBound ? 0.3 : 1)
+            .accessibilityLabel("Thinner pen")
+
+            Text("\(Self.ptLabel(toolState.penWidth)) pt")
+                .font(.system(size: 13, weight: .medium))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity)
+
+            Button {
+                toolState.setPenWidth(DrawingToolState.penWidthSteppingUp(from: toolState.penWidth))
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 36, height: 32)
+                    .overlay(Circle().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(toolState.penWidth >= DrawingToolState.widthRange.upperBound)
+            .opacity(toolState.penWidth >= DrawingToolState.widthRange.upperBound ? 0.3 : 1)
+            .accessibilityLabel("Thicker pen")
+        }
+    }
+
+    private func fineSizeSlider(
+        value: Binding<CGFloat>,
+        range: ClosedRange<CGFloat>,
+        step: CGFloat
+    ) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Slider(value: value, in: range, step: step)
+                .tint(Theme.Ink.primary)
+            Text("\(Self.ptLabel(value.wrappedValue)) pt")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.Ink.secondary)
+                .monospacedDigit()
+                .frame(width: 34, alignment: .trailing)
+        }
+    }
+
+    private func opacityRow(value: Binding<CGFloat>) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Image(systemName: "drop.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.Ink.secondary)
+                .accessibilityLabel("Opacity")
+            Slider(value: value, in: DrawingToolState.opacityRange, step: 0.05)
+                .tint(Theme.Ink.primary)
+            Text("\(Int((value.wrappedValue * 100).rounded()))%")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.Ink.secondary)
+                .monospacedDigit()
+                .frame(width: 34, alignment: .trailing)
+        }
+    }
+
+    private static func ptLabel(_ value: CGFloat) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
     }
 
     // MARK: - Shared Subpage Helpers
 
     private func subpageHeader(title: String) -> some View {
         HStack {
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    subpage = .root
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                    Text("Tools")
-                }
-                .font(Theme.Fonts.rowSubtitle.weight(.semibold))
-            }
-            Spacer()
             Text(title)
                 .font(Theme.Fonts.rowTitle.weight(.semibold))
             Spacer()
-            // Balance header layout
-            Color.clear.frame(width: 44, height: 1)
         }
         .padding(.top, 4)
     }
@@ -549,7 +459,7 @@ public struct DrawingToolMenuButton: View {
                             )
                         if selected.wrappedValue == preset {
                             Circle()
-                                .stroke(Color.accentColor, lineWidth: 2)
+                                .stroke(Theme.Ink.primary, lineWidth: 2)
                                 .frame(width: 21, height: 21)
                         }
                     }

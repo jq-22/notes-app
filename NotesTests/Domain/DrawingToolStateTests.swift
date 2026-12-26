@@ -68,6 +68,49 @@ struct DrawingToolStateTests {
         #expect(state.eraserWidth == DrawingToolState.eraserWidthRange.upperBound)
     }
 
+    @Test("Pen width steps by 0.1 from 0.1 to 2.0, then by 1")
+    func penWidthStepping() {
+        #expect(DrawingToolState.widthRange.lowerBound == 0.1)
+        #expect(DrawingToolState.penWidthSteppingUp(from: 0.1) == 0.2)
+        #expect(DrawingToolState.penWidthSteppingUp(from: 0.2) == 0.3)
+        #expect(DrawingToolState.penWidthSteppingUp(from: 1.9) == 2.0)
+        #expect(DrawingToolState.penWidthSteppingUp(from: 2.0) == 3.0)
+        #expect(DrawingToolState.penWidthSteppingUp(from: 3.0) == 4.0)
+        #expect(DrawingToolState.penWidthSteppingUp(from: 24.0) == 24.0)
+        #expect(DrawingToolState.penWidthSteppingDown(from: 0.3) == 0.2)
+        #expect(DrawingToolState.penWidthSteppingDown(from: 0.1) == 0.1)
+        #expect(DrawingToolState.penWidthSteppingDown(from: 2.0) == 1.9)
+        #expect(DrawingToolState.penWidthSteppingDown(from: 3.0) == 2.0)
+        #expect(DrawingToolState.penWidthSteppingDown(from: 4.0) == 3.0)
+    }
+
+    @Test("Pen widths snap to allowed steps and clamp at 0.1")
+    func penWidthSnapping() {
+        #expect(DrawingToolState.snappedPenWidth(0) == 0.1)
+        #expect(DrawingToolState.snappedPenWidth(0.04) == 0.1)
+        #expect(DrawingToolState.snappedPenWidth(0.26) == 0.3)
+        #expect(DrawingToolState.snappedPenWidth(1.5) == 1.5)
+        #expect(DrawingToolState.snappedPenWidth(2.4) == 2.0)
+        #expect(DrawingToolState.snappedPenWidth(2.5) == 3.0)
+        #expect(DrawingToolState.snappedPenWidth(3.6) == 4.0)
+        #expect(DrawingToolState.snappedPenWidth(99) == 24.0)
+
+        var state = DrawingToolState(penWidth: 0.3)
+        #expect(state.penWidth == 0.3)
+        state.setPenWidth(0.05)
+        #expect(state.penWidth == 0.1)
+    }
+
+    @Test("Stored pen width snaps to allowed steps on decode")
+    func penWidthDecodeSnapping() throws {
+        let json = Data(#"{"penWidth":2.5}"#.utf8)
+        let decoded = try JSONDecoder().decode(DrawingToolState.self, from: json)
+        #expect(decoded.penWidth == 3.0)
+        // Missing fields take defaults.
+        #expect(decoded.activeTool == .pen)
+        #expect(decoded.highlighterWidth == 18.0)
+    }
+
     @Test("Ruler toggles independently without losing active drawing tool")
     func rulerIndependentToggle() {
         var state = DrawingToolState()
