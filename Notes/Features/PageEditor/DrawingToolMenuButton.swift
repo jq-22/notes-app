@@ -2,12 +2,15 @@
 //  DrawingToolMenuButton.swift
 //  Notes
 //
-//  Responsibility: Compact toolbar button showing the current tool icon and colour badge.
-//  Tapping opens the 4-row popover menu from the owner's sketch:
+//  Responsibility: Slim monochrome toolbar pill showing the current tool
+//  icon and colour dot (Stage 2). Tapping opens the 4-row popover menu:
 //    1. Pen >          (selects Pen; '>' opens size, opacity, and colour submenu)
-//    2. Highlighter >  (selects Highlighter; '>' opens size, opacity, and colour submenu)
-//    3. Rubber >       (selects Rubber/Eraser; '>' opens Object/Stroke vs Pixel + size submenu)
+//    2. Highlighter >  (selects Highlighter; '>' opens colour dots, three
+//                       preset size dots + fine slider, opacity droplet)
+//    3. Rubber >       (selects Rubber/Eraser; '>' opens Object/Pixel +
+//                       three preset size dots + fine slider)
 //    4. Ruler          (toggles PencilKit's native ruler overlay on/off)
+//  Icon-led, no explanatory text.
 //  Dependencies: SwiftUI, UIKit, Domain (DrawingToolState, InkColorPreset), DesignSystem (Theme).
 //
 
@@ -150,6 +153,7 @@ extension PKDrawing {
 
 public struct DrawingToolMenuButton: View {
     @Binding var toolState: DrawingToolState
+    @Binding var presets: ToolSizePresets
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var isPopoverPresented = false
@@ -162,8 +166,9 @@ public struct DrawingToolMenuButton: View {
         case eraserOptions
     }
 
-    public init(toolState: Binding<DrawingToolState>) {
+    public init(toolState: Binding<DrawingToolState>, presets: Binding<ToolSizePresets>) {
         self._toolState = toolState
+        self._presets = presets
     }
 
     private var activeIndicatorColor: Color {
@@ -182,30 +187,30 @@ public struct DrawingToolMenuButton: View {
             subpage = .root
             isPopoverPresented.toggle()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: toolState.activeTool.systemImageName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.Ink.primary)
 
                 Circle()
                     .fill(activeIndicatorColor)
-                    .frame(width: 10, height: 10)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.0))
+                    .frame(width: 9, height: 9)
+                    .overlay(Circle().strokeBorder(Theme.Ink.primary.opacity(0.35), lineWidth: 1.0))
 
                 if toolState.isRulerActive {
                     Image(systemName: "ruler")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.Ink.primary)
                 }
 
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.Ink.secondary)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1.0))
+            .background(Theme.Ink.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
         }
         .buttonStyle(.plain)
         .help("Drawing Tools (\(toolState.activeTool.displayName))")
@@ -294,7 +299,7 @@ public struct DrawingToolMenuButton: View {
                     Image(systemName: "ruler")
                         .font(.subheadline)
                         .frame(width: 18)
-                        .foregroundStyle(toolState.isRulerActive ? Color.accentColor : Color.primary)
+                        .foregroundStyle(Theme.Ink.primary)
                     Text("Ruler")
                         .font(.subheadline)
                         .foregroundStyle(.primary)
@@ -302,7 +307,7 @@ public struct DrawingToolMenuButton: View {
                     if toolState.isRulerActive {
                         Image(systemName: "checkmark")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(Theme.Ink.primary)
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.small)
@@ -327,7 +332,7 @@ public struct DrawingToolMenuButton: View {
                     Image(systemName: icon)
                         .font(.subheadline)
                         .frame(width: 18)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                        .foregroundStyle(Theme.Ink.primary)
                     Text(title)
                         .font(isSelected ? .subheadline.weight(.semibold) : .subheadline)
                         .foregroundStyle(.primary)
@@ -341,7 +346,7 @@ public struct DrawingToolMenuButton: View {
                     if isSelected {
                         Image(systemName: "checkmark")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(Theme.Ink.primary)
                     }
                 }
                 .padding(.leading, Theme.Spacing.small)
@@ -362,150 +367,161 @@ public struct DrawingToolMenuButton: View {
         }
     }
 
-    // MARK: - Subpage: Pen Options (Colour, Size, Opacity)
+    // MARK: - Subpage: Pen Options (colour dots, preset dots, opacity)
 
     private var penOptionsView: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             subpageHeader(title: "Pen")
-
             colorSwatchesGrid(selected: $toolState.penColor)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Size")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int(toolState.penWidth.rounded())) pt")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.penWidth },
-                        set: { toolState.setPenWidth($0) }
-                    ),
-                    in: DrawingToolState.widthRange,
-                    step: 0.5
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Opacity")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int((toolState.penOpacity * 100).rounded()))%")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.penOpacity },
-                        set: { toolState.setPenOpacity($0) }
-                    ),
-                    in: DrawingToolState.opacityRange,
-                    step: 0.05
-                )
-            }
+            presetSizeRow(tool: .pen, width: toolState.penWidth) { toolState.setPenWidth($0) }
+            fineSizeSlider(
+                value: Binding(get: { toolState.penWidth }, set: { toolState.setPenWidth($0) }),
+                range: DrawingToolState.widthRange,
+                step: 0.5
+            )
+            opacityRow(
+                value: Binding(get: { toolState.penOpacity }, set: { toolState.setPenOpacity($0) })
+            )
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.bottom, Theme.Spacing.small)
     }
 
-    // MARK: - Subpage: Highlighter Options (Colour, Size, Opacity)
+    // MARK: - Subpage: Highlighter Options
 
     private var highlighterOptionsView: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             subpageHeader(title: "Highlighter")
-
             colorSwatchesGrid(selected: $toolState.highlighterColor)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Size")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int(toolState.highlighterWidth.rounded())) pt")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.highlighterWidth },
-                        set: { toolState.setHighlighterWidth($0) }
-                    ),
-                    in: DrawingToolState.highlighterWidthRange,
-                    step: 1.0
-                )
+            presetSizeRow(tool: .highlighter, width: toolState.highlighterWidth) {
+                toolState.setHighlighterWidth($0)
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Opacity")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int((toolState.highlighterOpacity * 100).rounded()))%")
-                        .font(Theme.Fonts.rowSubtitle)
-                        .monospacedDigit()
-                }
-                Slider(
-                    value: Binding(
-                        get: { toolState.highlighterOpacity },
-                        set: { toolState.setHighlighterOpacity($0) }
-                    ),
-                    in: DrawingToolState.opacityRange,
-                    step: 0.05
+            fineSizeSlider(
+                value: Binding(
+                    get: { toolState.highlighterWidth },
+                    set: { toolState.setHighlighterWidth($0) }
+                ),
+                range: DrawingToolState.highlighterWidthRange,
+                step: 1.0
+            )
+            opacityRow(
+                value: Binding(
+                    get: { toolState.highlighterOpacity },
+                    set: { toolState.setHighlighterOpacity($0) }
                 )
-            }
+            )
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.bottom, Theme.Spacing.small)
     }
 
-    // MARK: - Subpage: Rubber / Eraser Options (Object/Stroke vs Pixel + Size)
+    // MARK: - Subpage: Rubber Options (Object/Pixel + preset dots)
 
     private var eraserOptionsView: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             subpageHeader(title: "Rubber")
 
-            Picker("Eraser Mode", selection: $toolState.eraserMode) {
-                Text("Object / Stroke").tag(EraserMode.object)
+            Picker("Rubber Mode", selection: $toolState.eraserMode) {
+                Text("Object").tag(EraserMode.object)
                 Text("Pixel").tag(EraserMode.pixel)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
 
-            if toolState.eraserMode == .pixel {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Eraser Size")
-                            .font(Theme.Fonts.rowSubtitle)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int(toolState.eraserWidth.rounded())) pt")
-                            .font(Theme.Fonts.rowSubtitle)
-                            .monospacedDigit()
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { toolState.eraserWidth },
-                            set: { toolState.setEraserWidth($0) }
-                        ),
-                        in: DrawingToolState.eraserWidthRange,
-                        step: 1.0
-                    )
+            presetSizeRow(tool: .eraser, width: toolState.eraserWidth) {
+                toolState.setEraserWidth($0)
+                if toolState.eraserMode == .object {
+                    toolState.eraserMode = .pixel
                 }
-            } else {
-                Text("Touches any part of a stroke to erase the whole stroke at once.")
-                    .font(Theme.Fonts.rowSubtitle)
-                    .foregroundStyle(.secondary)
             }
+            fineSizeSlider(
+                value: Binding(get: { toolState.eraserWidth }, set: { toolState.setEraserWidth($0) }),
+                range: DrawingToolState.eraserWidthRange,
+                step: 1.0
+            )
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.bottom, Theme.Spacing.small)
+    }
+
+    // MARK: - Preset dots / sliders (icon-led, no explanatory text)
+
+    /// Three preset size dots; the selected one is ringed with its pt
+    /// value tiny underneath. Values are edited in Settings.
+    private func presetSizeRow(
+        tool: DrawingToolKind,
+        width: CGFloat,
+        select: @escaping (CGFloat) -> Void
+    ) -> some View {
+        let sizes = presets.sizes(for: tool)
+        let selected = presets.selectedIndex(for: tool, width: width)
+        let dotDiameters: [CGFloat] = [8, 13, 19]
+        return HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(sizes.enumerated()), id: \.offset) { index, size in
+                Button {
+                    select(size)
+                } label: {
+                    VStack(spacing: 3) {
+                        ZStack {
+                            if selected == index {
+                                Circle()
+                                    .stroke(Theme.Ink.primary, lineWidth: 1.5)
+                                    .frame(width: 30, height: 30)
+                            }
+                            Circle()
+                                .fill(Theme.Ink.primary)
+                                .frame(width: dotDiameters[index], height: dotDiameters[index])
+                        }
+                        .frame(width: 32, height: 32)
+                        Text(selected == index ? "\(Self.ptLabel(size)) pt" : " ")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(Self.ptLabel(size)) pt")
+                .help("\(Self.ptLabel(size)) pt")
+            }
+        }
+    }
+
+    private func fineSizeSlider(
+        value: Binding<CGFloat>,
+        range: ClosedRange<CGFloat>,
+        step: CGFloat
+    ) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Slider(value: value, in: range, step: step)
+                .tint(Theme.Ink.primary)
+            Text("\(Self.ptLabel(value.wrappedValue)) pt")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.Ink.secondary)
+                .monospacedDigit()
+                .frame(width: 34, alignment: .trailing)
+        }
+    }
+
+    private func opacityRow(value: Binding<CGFloat>) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Image(systemName: "drop.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.Ink.secondary)
+                .accessibilityLabel("Opacity")
+            Slider(value: value, in: DrawingToolState.opacityRange, step: 0.05)
+                .tint(Theme.Ink.primary)
+            Text("\(Int((value.wrappedValue * 100).rounded()))%")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.Ink.secondary)
+                .monospacedDigit()
+                .frame(width: 34, alignment: .trailing)
+        }
+    }
+
+    private static func ptLabel(_ value: CGFloat) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
     }
 
     // MARK: - Shared Subpage Helpers
@@ -549,7 +565,7 @@ public struct DrawingToolMenuButton: View {
                             )
                         if selected.wrappedValue == preset {
                             Circle()
-                                .stroke(Color.accentColor, lineWidth: 2)
+                                .stroke(Theme.Ink.primary, lineWidth: 2)
                                 .frame(width: 21, height: 21)
                         }
                     }

@@ -88,12 +88,64 @@ struct NotebookHierarchyTests {
         // Far away zoom scale (e.g. 3.0x) is not snapped
         #expect(PageGeometry.snappedZoomScale(3.0, fitWidthScale: portraitFitWidth) == 3.0)
 
-        // Landscape viewport (1366 x 1024)
+        // Landscape viewport (1366 x 1024): editing still opens at
+        // fit-width, which is also the minimum zoom.
         let landscapeSize = CGSize(width: 1366, height: 1024)
         let landscapeFitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: landscapeSize.width)
         #expect(landscapeFitWidth > 2.15 && landscapeFitWidth < 2.25)
-        let landscapeInitial = PageGeometry.defaultInitialZoomScale(forViewportSize: landscapeSize)
-        #expect(landscapeInitial >= 1.15 && landscapeInitial <= landscapeFitWidth)
+        #expect(PageGeometry.defaultInitialZoomScale(forViewportSize: landscapeSize) == landscapeFitWidth)
+        #expect(PageGeometry.editingMinimumZoomScale(forViewportWidth: landscapeSize.width) == landscapeFitWidth)
+        #expect(PageGeometry.editingMinimumZoomScale(forViewportWidth: portraitSize.width) == portraitFitWidth)
+    }
+
+    @Test("Fit-width minimum follows rotation/resize and clamps zoomed-in pages up")
+    func editingMinimumZoomResize() {
+        let portraitWidth: CGFloat = 1024
+        let landscapeWidth: CGFloat = 1366
+        let portraitMin = PageGeometry.editingMinimumZoomScale(forViewportWidth: portraitWidth)
+        let landscapeMin = PageGeometry.editingMinimumZoomScale(forViewportWidth: landscapeWidth)
+        #expect(landscapeMin > portraitMin)
+
+        // Sitting at fit-width in portrait -> follows to landscape fit-width.
+        #expect(
+            PageGeometry.zoomScaleAfterResize(
+                currentZoom: portraitMin,
+                previousViewportWidth: portraitWidth,
+                newViewportWidth: landscapeWidth
+            ) == landscapeMin
+        )
+        // Zoomed in beyond both minima -> scale preserved.
+        #expect(
+            PageGeometry.zoomScaleAfterResize(
+                currentZoom: 3.0,
+                previousViewportWidth: portraitWidth,
+                newViewportWidth: landscapeWidth
+            ) == 3.0
+        )
+        // Zoomed in past portrait minimum but below landscape minimum -> clamps up.
+        let between = (portraitMin + landscapeMin) / 2
+        #expect(
+            PageGeometry.zoomScaleAfterResize(
+                currentZoom: between,
+                previousViewportWidth: portraitWidth,
+                newViewportWidth: landscapeWidth
+            ) == landscapeMin
+        )
+        // Rotating back down: fit-width follows down; zoomed-in is kept.
+        #expect(
+            PageGeometry.zoomScaleAfterResize(
+                currentZoom: landscapeMin,
+                previousViewportWidth: landscapeWidth,
+                newViewportWidth: portraitWidth
+            ) == portraitMin
+        )
+        #expect(
+            PageGeometry.zoomScaleAfterResize(
+                currentZoom: 3.0,
+                previousViewportWidth: landscapeWidth,
+                newViewportWidth: portraitWidth
+            ) == 3.0
+        )
     }
 
     @Test("Page bookmarks toggle correctly, preserve timestamps, and support backward-compatible decoding")

@@ -20,6 +20,8 @@ public struct LibraryHomeView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("Notes.librarySortOrder") private var sortOrderRaw: String = NotebookSortOrder.dateEdited.rawValue
+    @AppStorage(AppearancePreference.defaultsKey)
+    private var appearanceRaw: String = AppearancePreference.system.rawValue
     @State private var destination: Destination = .library
     @State private var searchText: String = ""
     @State private var isNewNotebookPresented: Bool = false
@@ -461,9 +463,31 @@ public struct LibraryHomeView: View {
                 .padding(.bottom, Theme.Spacing.large)
 
             Form {
+                Section("Appearance") {
+                    Picker("Appearance", selection: $appearanceRaw) {
+                        ForEach(AppearancePreference.allCases) { appearance in
+                            Text(appearance.displayName).tag(appearance.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
                 Section("Writing") {
                     Toggle("Scribble to Erase", isOn: $viewModel.isScribbleToEraseEnabled)
                         .toggleStyle(.monochrome)
+                }
+                Section("Pen") {
+                    presetSteppers(tool: .pen, range: DrawingToolState.widthRange, step: 0.5)
+                }
+                Section("Highlighter") {
+                    presetSteppers(
+                        tool: .highlighter,
+                        range: DrawingToolState.highlighterWidthRange,
+                        step: 1
+                    )
+                }
+                Section("Rubber") {
+                    presetSteppers(tool: .eraser, range: DrawingToolState.eraserWidthRange, step: 1)
                 }
                 Section("Library") {
                     Picker("Sort", selection: $sortOrderRaw) {
@@ -474,6 +498,33 @@ public struct LibraryHomeView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+        }
+    }
+
+    /// Three editable preset values (S / M / L) for one tool.
+    @ViewBuilder
+    private func presetSteppers(
+        tool: DrawingToolKind,
+        range: ClosedRange<CGFloat>,
+        step: CGFloat
+    ) -> some View {
+        ForEach(Array(viewModel.toolSizePresets.sizes(for: tool).enumerated()), id: \.offset) { index, size in
+            Stepper(
+                value: Binding(
+                    get: { viewModel.toolSizePresets.sizes(for: tool)[index] },
+                    set: { viewModel.toolSizePresets.setSize($0, for: tool, at: index) }
+                ),
+                in: range,
+                step: step
+            ) {
+                HStack {
+                    Text(["S", "M", "L"][index])
+                    Spacer()
+                    Text("\(size == size.rounded() ? String(Int(size)) : String(format: "%.1f", size)) pt")
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .monospacedDigit()
+                }
+            }
         }
     }
 }

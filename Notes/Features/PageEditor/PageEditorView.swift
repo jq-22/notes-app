@@ -2,9 +2,15 @@
 //  PageEditorView.swift
 //  Notes
 //
-//  Responsibility: Hosts `PencilCanvasScrollView` for the selected A4 portrait page and provides toolbar controls for:
-//    - Top-left: Full-Screen sidebar toggle + Undo and Redo buttons
-//    - Top-right: Compact 4-Tool Menu Button (Pen, Highlighter, Rubber, Ruler), Object Select toggle, Insert Menu (Photo & Basic Shapes: Rectangle, Circle, Arrow, Line), Scribble-to-Erase toggle, Page Paper style picker, and Add Page Below.
+//  Responsibility: Hosts `PencilCanvasScrollView` for the selected A4
+//  portrait page with slim monochrome chrome (Stage 2):
+//    - Top bar: sidebar toggle, undo/redo, bookmark, notebook title,
+//      then icon-only tool pill (pen/highlighter/rubber/ruler popover),
+//      lasso, paste (when available), insert, saved shapes,
+//      scribble-to-erase, paper, add page.
+//    - Bottom-right: just "page / total".
+//  Every pre-Stage-2 editor feature is preserved; only the chrome
+//  shrank and lost its colour.
 //  Dependencies: SwiftUI, PhotosUI, UIKit, Domain, DesignSystem, LibraryViewModel, PencilCanvasScrollView, DrawingToolMenuButton.
 //
 
@@ -52,11 +58,12 @@ public struct PageEditorView: View {
         page.effectivePaperType(notebookDefault: notebook.defaultPaperType)
     }
 
-    private var pagePositionLabel: String {
+    /// Bottom-right indicator: just "page / total", nothing else.
+    private var pageIndicatorLabel: String {
         if let idx = section.pages.firstIndex(where: { $0.id == page.id }) {
-            return "\(page.title) (\(idx + 1)/\(section.pages.count))"
+            return "\(idx + 1) / \(section.pages.count)"
         }
-        return page.title
+        return "1 / \(max(section.pages.count, 1))"
     }
 
     private var lassoModeBinding: Binding<Bool> {
@@ -193,7 +200,18 @@ public struct PageEditorView: View {
             }
         )
         .ignoresSafeArea(edges: .bottom)
-        .navigationTitle(pagePositionLabel)
+        .overlay(alignment: .bottomTrailing) {
+            Text(pageIndicatorLabel)
+                .font(.caption2)
+                .foregroundStyle(Theme.Ink.secondary)
+                .monospacedDigit()
+                .padding(.trailing, Theme.Spacing.medium)
+                .padding(.bottom, Theme.Spacing.small)
+                .allowsHitTesting(false)
+                .accessibilityLabel("Page \(pageIndicatorLabel)")
+        }
+        .tint(Theme.Ink.primary)
+        .navigationTitle(notebook.title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isPageLinkPickerPresented) {
             PageLinkPickerSheet(
@@ -297,47 +315,33 @@ public struct PageEditorView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 3)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8))
+                .background(Theme.Ink.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
 
                 Button {
                     viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
                 } label: {
                     Image(systemName: page.isBookmarked ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(page.isBookmarked ? .orange : .primary)
+                        .foregroundStyle(Theme.Ink.primary)
                         .frame(width: 30, height: 26)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(page.isBookmarked ? Color.orange.opacity(0.3) : Color.primary.opacity(0.12), lineWidth: 0.8))
+                        .background(Theme.Ink.surface, in: Circle())
+                        .overlay(Circle().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
                 }
                 .buttonStyle(.plain)
                 .help(page.isBookmarked ? "Remove bookmark" : "Bookmark this page")
             }
 
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 6) {
-                    Image(systemName: "note.text")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Text(pagePositionLabel)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8))
-            }
-
             ToolbarItemGroup(placement: .topBarTrailing) {
                 // Compact 4-Tool Popover Button (Pen >, Highlighter >, Rubber >, Ruler)
-                DrawingToolMenuButton(toolState: $viewModel.toolState)
+                DrawingToolMenuButton(toolState: $viewModel.toolState, presets: $viewModel.toolSizePresets)
 
                 // Freehand Lasso Selection Tool
                 Toggle(isOn: lassoModeBinding) {
                     Label("Lasso", systemImage: "lasso")
                 }
                 .toggleStyle(.button)
+                .labelStyle(.iconOnly)
                 .help("Lasso ink strokes and objects to move, recolour, copy, or cut")
 
                 // Paste Button (enabled whenever strokes or objects are on the clipboard)
@@ -350,6 +354,7 @@ public struct PageEditorView: View {
                         )
                     } label: {
                         Label("Paste", systemImage: "doc.on.clipboard")
+                            .labelStyle(.iconOnly)
                     }
                     .help("Paste copied strokes or objects onto this page")
                 }
@@ -423,6 +428,7 @@ public struct PageEditorView: View {
                     }
                 } label: {
                     Label("Insert", systemImage: "plus.square.on.square")
+                        .labelStyle(.iconOnly)
                 }
                 .help("Insert photos, tables, basic shapes, or links to other pages")
 
@@ -431,6 +437,7 @@ public struct PageEditorView: View {
                     isShapeLibraryPresented = true
                 } label: {
                     Label("Shape Library", systemImage: "square.stack.3d.up")
+                        .labelStyle(.iconOnly)
                 }
                 .help("Browse and insert saved diagram shapes from your notebook library")
                 .popover(isPresented: $isShapeLibraryPresented) {
@@ -459,6 +466,7 @@ public struct PageEditorView: View {
                     )
                 }
                 .toggleStyle(.button)
+                .labelStyle(.iconOnly)
                 .help("Toggle Scribble-to-Erase gesture")
 
                 Menu {
@@ -486,6 +494,7 @@ public struct PageEditorView: View {
                     }
                 } label: {
                     Label(effectivePaper.displayName, systemImage: effectivePaper.systemImageName)
+                        .labelStyle(.iconOnly)
                 }
                 .help("Change paper style for this page")
 
@@ -496,7 +505,8 @@ public struct PageEditorView: View {
                         afterPageID: page.id
                     )
                 } label: {
-                    Label("Add Page Below", systemImage: "doc.badge.plus")
+                    Label("Add Page Below", systemImage: "plus")
+                        .labelStyle(.iconOnly)
                 }
                 .help("Add a new page below the current page")
             }

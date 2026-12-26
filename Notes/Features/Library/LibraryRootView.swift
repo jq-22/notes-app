@@ -18,6 +18,8 @@ public struct LibraryRootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
+    @AppStorage(AppearancePreference.defaultsKey)
+    private var appearanceRaw: String = AppearancePreference.system.rawValue
 
     /// Stage 1 redesign: the app lands on the library home; opening a
     /// notebook swaps to the existing sections/pages/editor flow.
@@ -68,6 +70,9 @@ public struct LibraryRootView: View {
             }
         }
         .tint(.primary)
+        .preferredColorScheme(
+            (AppearancePreference(rawValue: appearanceRaw) ?? .system).colorScheme
+        )
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {
                 viewModel.saveNow()
@@ -171,6 +176,7 @@ public struct LibraryRootView: View {
                         }
                     } label: {
                         Label("Default Paper", systemImage: notebook.defaultPaperType.systemImageName)
+                            .labelStyle(.iconOnly)
                     }
                     .help("Default paper type for new pages in this notebook")
 
@@ -186,6 +192,7 @@ public struct LibraryRootView: View {
                         viewModel.createSection(in: notebook.id)
                     } label: {
                         Label("New Section", systemImage: "folder.badge.plus")
+                            .labelStyle(.iconOnly)
                     }
                     .help("Add a section to \(notebook.title)")
 
@@ -196,18 +203,15 @@ public struct LibraryRootView: View {
                             afterPageID: viewModel.selectedPageID
                         )
                     } label: {
-                        Label("New Page", systemImage: "doc.badge.plus")
+                        Label("New Page", systemImage: "plus")
+                            .labelStyle(.iconOnly)
                     }
                     .disabled(viewModel.selectedSection == nil)
                     .help("Add a page below the current page")
                 }
             }
         } else {
-            ContentUnavailableView(
-                "Select a Notebook",
-                systemImage: "book.closed",
-                description: Text("Choose a notebook in the sidebar or create a new one.")
-            )
+            ContentUnavailableView("Select a Notebook", systemImage: "book.closed")
         }
     }
 
@@ -215,14 +219,8 @@ public struct LibraryRootView: View {
         List(selection: $viewModel.selectedSectionID) {
             Section {
                 ForEach(notebook.sections) { section in
-                    HStack {
-                        Label(section.title, systemImage: "folder")
-                            .font(Theme.Fonts.rowTitle)
-                        Spacer()
-                        Text("\(section.pages.count)")
-                            .font(Theme.Fonts.rowSubtitle)
-                            .foregroundStyle(.secondary)
-                    }
+                    Label(section.title, systemImage: "folder")
+                        .font(Theme.Fonts.rowTitle)
                     .tag(section.id)
                     .contextMenu {
                         Button {
@@ -261,7 +259,7 @@ public struct LibraryRootView: View {
                     Button {
                         viewModel.createSection(in: notebook.id)
                     } label: {
-                        Label("Add Section", systemImage: "plus.circle")
+                        Label("Add Section", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     }
                 }
@@ -278,11 +276,7 @@ public struct LibraryRootView: View {
                 : section.pages
 
             if viewModel.isBookmarkFilterActive && displayedPages.isEmpty {
-                ContentUnavailableView(
-                    "No Bookmarked Pages",
-                    systemImage: "bookmark",
-                    description: Text("Bookmark pages in \"\(section.title)\" to find them quickly here.")
-                )
+                ContentUnavailableView("No Bookmarked Pages", systemImage: "bookmark")
             } else {
                 VStack(spacing: 0) {
                     List(
@@ -313,25 +307,14 @@ public struct LibraryRootView: View {
                                             ? selectedPageIDsForBatch.contains(page.id)
                                             : (viewModel.selectedPageID == page.id)
                                     )
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 4) {
-                                            Text(page.title)
-                                                .font(Theme.Fonts.rowTitle)
-                                            if page.isBookmarked {
-                                                Image(systemName: "bookmark.fill")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.primary)
-                                            }
+                                    HStack(spacing: 4) {
+                                        Text(page.title)
+                                            .font(Theme.Fonts.rowTitle)
+                                        if page.isBookmarked {
+                                            Image(systemName: "bookmark.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(Theme.Ink.primary)
                                         }
-                                        HStack(spacing: 4) {
-                                            Image(systemName: effectivePaper.systemImageName)
-                                            Text(effectivePaper.displayName)
-                                            if page.paperTypeOverride != nil {
-                                                Text("(Custom)")
-                                            }
-                                        }
-                                        .font(Theme.Fonts.rowSubtitle)
-                                        .foregroundStyle(.secondary)
                                     }
                                 }
                                 .padding(.vertical, 2)
@@ -479,7 +462,7 @@ public struct LibraryRootView: View {
                         }
                     } header: {
                         HStack {
-                            Text(viewModel.isBookmarkFilterActive ? "Bookmarked in \(section.title)" : "Pages in \(section.title)")
+                            Text(viewModel.isBookmarkFilterActive ? "Bookmarked" : "Pages")
                             Spacer()
                             if !displayedPages.isEmpty {
                                 Button(isSelectingPages ? "Done" : "Select") {
@@ -497,7 +480,7 @@ public struct LibraryRootView: View {
                                     afterPageID: viewModel.selectedPageID
                                 )
                             } label: {
-                                Label("Add Page", systemImage: "plus.circle")
+                                Label("Add Page", systemImage: "plus")
                                     .labelStyle(.iconOnly)
                             }
                         }
@@ -508,8 +491,6 @@ public struct LibraryRootView: View {
                     if section.pages.isEmpty {
                         ContentUnavailableView {
                             Label("No Pages", systemImage: "doc")
-                        } description: {
-                            Text("Add a page to \(section.title).")
                         } actions: {
                             Button("New Page") {
                                 viewModel.createPage(in: section.id, notebookID: notebook.id)
@@ -528,8 +509,6 @@ public struct LibraryRootView: View {
         } else {
             ContentUnavailableView {
                 Label("No Section Selected", systemImage: "folder")
-            } description: {
-                Text("Select or create a section above to view its pages.")
             } actions: {
                 Button("New Section") {
                     viewModel.createSection(in: notebook.id)
@@ -547,10 +526,6 @@ public struct LibraryRootView: View {
         let otherSections = notebook.sections.filter { $0.id != section.id }
 
         return HStack(spacing: Theme.Spacing.medium) {
-            Text("\(count) selected")
-                .font(Theme.Fonts.rowSubtitle)
-                .foregroundStyle(.secondary)
-
             Spacer()
 
             Button {
@@ -646,11 +621,7 @@ public struct LibraryRootView: View {
                 }
             )
         } else {
-            ContentUnavailableView(
-                "No Page Selected",
-                systemImage: "doc.richtext",
-                description: Text("Select or create a page in the sidebar to begin.")
-            )
+            ContentUnavailableView("No Page Selected", systemImage: "doc.richtext")
         }
     }
 

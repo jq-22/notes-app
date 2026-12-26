@@ -89,6 +89,15 @@ public final class LibraryViewModel {
         }
     }
 
+    /// Three preset sizes per writing tool + rubber (Stage 2), edited in
+    /// Settings, quick-selected in the tool popovers, persisted in
+    /// UserDefaults.
+    public var toolSizePresets: ToolSizePresets {
+        didSet {
+            toolSizePresets.save()
+        }
+    }
+
     /// Monotonically incremented each time a page's drawing data is saved so sidebar thumbnails refresh.
     public private(set) var drawingRevisionByPageID: [UUID: Int] = [:]
 
@@ -120,6 +129,7 @@ public final class LibraryViewModel {
         } else {
             self.toolState = DrawingToolState()
         }
+        self.toolSizePresets = ToolSizePresets.load()
         if loadImmediately {
             loadFromStore()
         }
