@@ -184,6 +184,38 @@ struct NotebookHierarchyTests {
         #expect(legacyPage.title == "Legacy Page Without Bookmark")
     }
 
+    @Test("Cover drawing data round-trips and legacy notebooks decode without it")
+    func coverDrawingDataPersistence() throws {
+        let ink = Data([0x01, 0x02, 0x03])
+        var notebook = Notebook(title: "Doodled", coverStyle: .plain, coverDrawingData: ink)
+        let decoded = try JSONDecoder().decode(
+            Notebook.self,
+            from: JSONEncoder().encode(notebook)
+        )
+        #expect(decoded.coverDrawingData == ink)
+
+        notebook.setCoverDrawingData(nil)
+        #expect(notebook.coverDrawingData == nil)
+        let cleared = try JSONDecoder().decode(
+            Notebook.self,
+            from: JSONEncoder().encode(notebook)
+        )
+        #expect(cleared.coverDrawingData == nil)
+
+        // Legacy notebooks.json written before cover drawing existed.
+        let legacyJSON = """
+        {
+            "id": "\(UUID().uuidString)",
+            "title": "Legacy Notebook",
+            "createdAt": 1000,
+            "updatedAt": 1000
+        }
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder().decode(Notebook.self, from: legacyJSON)
+        #expect(legacy.coverDrawingData == nil)
+        #expect(legacy.title == "Legacy Notebook")
+    }
+
     @Test("PaperType.lined uses a non-hamburger lined-paper SF Symbol and all PaperType icons resolve on iPadOS")
     func paperTypeSystemImageNamesResolve() {
         #expect(PaperType.lined.systemImageName == "text.page")

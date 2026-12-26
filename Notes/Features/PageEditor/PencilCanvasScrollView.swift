@@ -251,13 +251,10 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
     public func updateUIView(_ scrollView: UIScrollView, context: Context) {
         context.coordinator.parent = self
-        let screenScale = scrollView.window?.screen.scale ?? UIScreen.main.scale
-        let clampedZoom = min(max(scrollView.zoomScale, 1.0), PencilCanvasScrollView.maximumZoomScale)
-        let effectiveScale = screenScale * clampedZoom
-        context.coordinator.paperHostingController?.rootView = PaperBackgroundView(
-            paperType: paperType,
-            displayScale: effectiveScale
-        )
+        // Keep every page layer (paper, objects, live ink, lasso)
+        // rasterising at display scale × current zoom; deduped
+        // inside, so this is cheap on unrelated updates.
+        context.coordinator.updateRenderScale(for: scrollView.zoomScale, in: scrollView)
         context.coordinator.loadPageIfNeeded(pageID: pageID, data: initialDrawingData, objects: pageObjects)
         if context.coordinator.shouldFlushTextBoxBeforeExternalChange(
             currentObjects: pageObjects,
@@ -312,6 +309,9 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         private var lastAppliedToolState: DrawingToolState?
         private var lastHandledUndoTriggerCount: Int = 0
         private var lastHandledRedoTriggerCount: Int = 0
+        /// Display scale × zoom the page layers currently render at.
+        private(set) var currentRenderScale: CGFloat = 0
+        private var lastPaperType: PaperType?
         private var hasAppliedInitialZoom = false
         private var isTrackingFitWidth = true
         private var lastViewportWidth: CGFloat = 0
@@ -355,6 +355,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 objects: parent.pageObjects,
                 selectedObjectID: parent.selectedObjectID,
                 isInteractive: interactive,
+                renderScale: max(currentRenderScale, 2),
                 textBoxUndoBridge: textBoxUndoBridge,
                 assetDataProvider: parent.assetDataProvider,
                 onSelectObject: { [weak self] selectedID in
@@ -760,8 +761,8 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 if abs(scrollView.zoomScale - targetScale) > 0.01 {
                     scrollView.setZoomScale(targetScale, animated: true)
                     scrollView.centerPageContainer()
-                    updatePaperRenderScale(for: targetScale, in: scrollView)
                 }
+                updateRenderScale(for: targetScale, in: scrollView)
             }
             lastViewportWidth = viewportSize.width
         }
@@ -775,26 +776,74 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 y: -scrollView.contentInset.top
             )
             scrollView.setContentOffset(topOffset, animated: animated)
-            updatePaperRenderScale(for: clamped, in: scrollView)
+            updateRenderScale(for: clamped, in: scrollView)
         }
 
-        private func updatePaperRenderScale(for zoomScale: CGFloat, in scrollView: UIScrollView) {
+        /// Raster scale every page layer must render at for the
+        /// current zoom: display scale × zoom. The page container is
+        /// magnified by the scroll view's zoom transform, so a layer
+        /// left at plain display scale (as the canvas was) is scaled
+        /// up from a too-small raster — blurry, ghosted ink at zoom.
+        /// Live ink stays native `PKCanvasView` only; there is no
+        /// raster ink overlay in the editor.
+        func updateRenderScale(for zoomScale: CGFloat, in scrollView: UIScrollView) {
             let screenScale = scrollView.window?.screen.scale ?? UIScreen.main.scale
-            let clampedZoom = min(max(zoomScale, 1.0), PencilCanvasScrollView.maximumZoomScale)
+            let clampedZoom = min(max(zoomScale, 0.1), PencilCanvasScrollView.maximumZoomScale)
             let effectiveScale = screenScale * clampedZoom
+            let scaleChanged = abs(effectiveScale - currentRenderScale) > 0.01
+            currentRenderScale = effectiveScale
 
-            if let paperView = paperHostingController?.view {
-                paperView.contentScaleFactor = effectiveScale
-                paperView.setNeedsDisplay()
+            // Paper: only swap the root view when something it
+            // depends on actually changed, so unrelated SwiftUI
+            // updates don't redraw (and flicker) the rules.
+            if scaleChanged || lastPaperType != parent.paperType {
+                lastPaperType = parent.paperType
+                if let paperView = paperHostingController?.view {
+                    Self.applyContentScaleFactor(effectiveScale, to: paperView)
+                }
+                paperHostingController?.rootView = PaperBackgroundView(
+                    paperType: parent.paperType,
+                    displayScale: effectiveScale
+                )
             }
-            paperHostingController?.rootView = PaperBackgroundView(
-                paperType: parent.paperType,
-                displayScale: effectiveScale
-            )
 
             if let objectsView = objectsHostingController?.view {
-                objectsView.contentScaleFactor = effectiveScale
-                objectsView.setNeedsDisplay()
+                Self.applyContentScaleFactor(effectiveScale, to: objectsView)
+            }
+            if scaleChanged {
+                // Stroke-group objects are rasterised images; rebuild
+                // them at the new scale instead of magnifying the old.
+                objectsHostingController?.rootView = makeObjectsOverlayView()
+            }
+
+            if let canvasView {
+                // Recursive: PencilKit's ink lives in internal
+                // subviews. The SwiftUI hosting layers above only get
+                // their root view set, as before.
+                Self.applyContentScaleFactor(effectiveScale, to: canvasView, recursively: true)
+            }
+            if let lassoView = lassoHostingController?.view {
+                Self.applyContentScaleFactor(effectiveScale, to: lassoView)
+            }
+        }
+
+        /// Sets `contentScaleFactor` on a view, optionally recursing
+        /// into subviews (PencilKit renders ink in internal subviews,
+        /// so setting it on the canvas alone does not reach the ink
+        /// layers).
+        private static func applyContentScaleFactor(
+            _ scale: CGFloat,
+            to view: UIView,
+            recursively: Bool = false
+        ) {
+            if abs(view.contentScaleFactor - scale) > 0.01 {
+                view.contentScaleFactor = scale
+                view.setNeedsDisplay()
+            }
+            if recursively {
+                for subview in view.subviews {
+                    applyContentScaleFactor(scale, to: subview, recursively: true)
+                }
             }
         }
 
@@ -1009,7 +1058,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 isTrackingFitWidth = abs(scale - fitWidth) < 0.02
             }
 
-            updatePaperRenderScale(for: finalScale, in: scrollView)
+            updateRenderScale(for: finalScale, in: scrollView)
             if parent.toolState.isRulerActive {
                 adjustRulerScaleIfNeeded()
             }
@@ -1026,12 +1075,12 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 isTrackingFitWidth = true
                 scrollView.setZoomScale(fitWidth, animated: true)
                 scrollView.centerPageContainer()
-                updatePaperRenderScale(for: fitWidth, in: scrollView)
+                updateRenderScale(for: fitWidth, in: scrollView)
             } else {
                 isTrackingFitWidth = false
                 scrollView.setZoomScale(zoomedIn, animated: true)
                 scrollView.centerPageContainer()
-                updatePaperRenderScale(for: zoomedIn, in: scrollView)
+                updateRenderScale(for: zoomedIn, in: scrollView)
             }
         }
 

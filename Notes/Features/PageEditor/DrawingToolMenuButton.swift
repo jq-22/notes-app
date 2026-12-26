@@ -5,8 +5,9 @@
 //  Responsibility: Writing-tool buttons for the editor tool row —
 //  pen, highlighter, rubber, ruler all visible at once (mockup
 //  frame 03). Tap selects; tap the selected tool again for its
-//  icon-led options popover (colour dots, three preset size dots +
-//  fine slider, opacity droplet; rubber: Object/Pixel + presets).
+//  icon-led options popover (colour dots, three preset size dots,
+//  pen − value + stepper / fine slider, opacity droplet;
+//  rubber: Object/Pixel + presets).
 //  No explanatory text.
 //  Dependencies: SwiftUI, UIKit, Domain (DrawingToolState, InkColorPreset), DesignSystem (Theme).
 //
@@ -244,11 +245,7 @@ public struct DrawingToolButtons: View {
             subpageHeader(title: "Pen")
             colorSwatchesGrid(selected: $toolState.penColor)
             presetSizeRow(tool: .pen, width: toolState.penWidth) { toolState.setPenWidth($0) }
-            fineSizeSlider(
-                value: Binding(get: { toolState.penWidth }, set: { toolState.setPenWidth($0) }),
-                range: DrawingToolState.widthRange,
-                step: 0.5
-            )
+            penWidthStepper
             opacityRow(
                 value: Binding(get: { toolState.penOpacity }, set: { toolState.setPenOpacity($0) })
             )
@@ -358,6 +355,44 @@ public struct DrawingToolButtons: View {
                 .accessibilityLabel("\(Self.ptLabel(size)) pt")
                 .help("\(Self.ptLabel(size)) pt")
             }
+        }
+    }
+
+    /// − value + pen width: 0.1 pt steps from 0.1 to 2.0, then 1 pt.
+    private var penWidthStepper: some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Button {
+                toolState.setPenWidth(DrawingToolState.penWidthSteppingDown(from: toolState.penWidth))
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 36, height: 32)
+                    .overlay(Circle().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(toolState.penWidth <= DrawingToolState.widthRange.lowerBound)
+            .opacity(toolState.penWidth <= DrawingToolState.widthRange.lowerBound ? 0.3 : 1)
+            .accessibilityLabel("Thinner pen")
+
+            Text("\(Self.ptLabel(toolState.penWidth)) pt")
+                .font(.system(size: 13, weight: .medium))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity)
+
+            Button {
+                toolState.setPenWidth(DrawingToolState.penWidthSteppingUp(from: toolState.penWidth))
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 36, height: 32)
+                    .overlay(Circle().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(toolState.penWidth >= DrawingToolState.widthRange.upperBound)
+            .opacity(toolState.penWidth >= DrawingToolState.widthRange.upperBound ? 0.3 : 1)
+            .accessibilityLabel("Thicker pen")
         }
     }
 

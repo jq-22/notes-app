@@ -384,6 +384,14 @@ public final class LibraryViewModel {
         saveNow()
     }
 
+    /// Saves the user-drawn front-cover ink (`PKDrawing` data in the
+    /// fixed cover coordinate space; nil clears it) and persists.
+    public func setNotebookCoverDrawing(id notebookID: UUID, data: Data?) {
+        guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
+        notebooks[index].setCoverDrawingData(data)
+        saveNow()
+    }
+
     public func setNotebookFavourite(id notebookID: UUID, isFavourite: Bool) {
         guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
         notebooks[index].setFavourite(isFavourite)

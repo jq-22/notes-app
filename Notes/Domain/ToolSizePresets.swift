@@ -31,7 +31,7 @@ public struct ToolSizePresets: Codable, Equatable, Sendable {
         highlighter: [CGFloat] = ToolSizePresets.defaultHighlighter,
         rubber: [CGFloat] = ToolSizePresets.defaultRubber
     ) {
-        self.pen = Self.normalised(pen, defaults: Self.defaultPen, range: DrawingToolState.widthRange)
+        self.pen = Self.normalisedPen(pen)
         self.highlighter = Self.normalised(
             highlighter, defaults: Self.defaultHighlighter, range: DrawingToolState.highlighterWidthRange
         )
@@ -52,7 +52,7 @@ public struct ToolSizePresets: Codable, Equatable, Sendable {
         guard (0..<Self.presetCount).contains(index) else { return }
         switch tool {
         case .pen:
-            pen[index] = Self.clamp(size, to: DrawingToolState.widthRange)
+            pen[index] = DrawingToolState.snappedPenWidth(size)
         case .highlighter:
             highlighter[index] = Self.clamp(size, to: DrawingToolState.highlighterWidthRange)
         case .eraser:
@@ -60,11 +60,13 @@ public struct ToolSizePresets: Codable, Equatable, Sendable {
         }
     }
 
-    /// Index of the preset matching `width` (within half a point), if any.
-    /// Fine-adjusted slider widths that match no preset return nil, so no
-    /// preset dot shows as selected.
+    /// Index of the preset matching `width`, if any. Pen widths step
+    /// by 0.1 pt below 2.0, so the pen match tolerance is tighter
+    /// than half that step; fine-adjusted widths matching no preset
+    /// return nil, so no preset dot shows as selected.
     public func selectedIndex(for tool: DrawingToolKind, width: CGFloat) -> Int? {
-        sizes(for: tool).firstIndex { abs($0 - width) < 0.26 }
+        let tolerance: CGFloat = tool == .pen ? 0.05 : 0.26
+        return sizes(for: tool).firstIndex { abs($0 - width) < tolerance }
     }
 
     // MARK: - Persistence
@@ -108,6 +110,15 @@ public struct ToolSizePresets: Codable, Equatable, Sendable {
         (0..<presetCount).map { index in
             let value = index < values.count ? values[index] : defaults[index]
             return clamp(value, to: range)
+        }
+    }
+
+    /// Pen presets clamp to the 0.1 pt minimum and snap to the
+    /// allowed pen steps (0.1 to 2.0, then 1 pt).
+    private static func normalisedPen(_ values: [CGFloat]) -> [CGFloat] {
+        (0..<presetCount).map { index in
+            let value = index < values.count ? values[index] : defaultPen[index]
+            return DrawingToolState.snappedPenWidth(value)
         }
     }
 

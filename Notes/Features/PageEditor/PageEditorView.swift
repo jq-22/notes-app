@@ -3,12 +3,12 @@
 //  Notes
 //
 //  Responsibility: Hosts `PencilCanvasScrollView` for the selected A4
-//  portrait page with mockup chrome (frame 03): flat slim top bar
-//  (sidebar toggle + notebook title left; undo/redo/bookmark right),
-//  one tool row under it with every tool visible (pen, highlighter,
-//  rubber, ruler, lasso, paste when available, insert, saved shapes,
-//  scribble-to-erase, paper, add page), hairline dividers, no
-//  floating pills. Bottom-right: just "page / total".
+//  portrait page. One slim chrome row: sidebar toggle, Library and a
+//  truncating breadcrumb left; the twin tool pills (drawing, page)
+//  centre; Edit pill, undo, redo, bookmark and share right. When the
+//  row cannot fit (portrait / narrow), the pills drop to a tight row
+//  under the top line so the page starts as high as possible.
+//  Bottom-right: just "page / total".
 //  Every editor feature is preserved; only the chrome changed.
 //  Dependencies: SwiftUI, PhotosUI, UIKit, Domain, DesignSystem, LibraryViewModel, PencilCanvasScrollView, DrawingToolButtons.
 //
@@ -83,9 +83,7 @@ public struct PageEditorView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            editorTopBar
-            Divider().overlay(Theme.Ink.hairline)
-            editorToolRow
+            editorChrome
             Divider().overlay(Theme.Ink.hairline)
             canvasView
         }
@@ -167,10 +165,57 @@ public struct PageEditorView: View {
         }
     }
 
-    // MARK: - Flat slim top bar (mockup frame 03, no floating pills)
+    // MARK: - Slim chrome: one row when it fits, tools under when not
 
-    private var editorTopBar: some View {
-        HStack(spacing: 4) {
+    /// Single row if it fits (breadcrumb truncates first), otherwise
+    /// the top line with the tool pills in a tight row beneath it.
+    private var editorChrome: some View {
+        ViewThatFits(in: .horizontal) {
+            singleRowChrome(breadcrumbMaxWidth: 200)
+            singleRowChrome(breadcrumbMaxWidth: 88)
+            VStack(spacing: 0) {
+                topLine
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    toolPills
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Theme.Spacing.small)
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func singleRowChrome(breadcrumbMaxWidth: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            leftCluster(breadcrumbMaxWidth: breadcrumbMaxWidth)
+            Spacer(minLength: 8)
+            toolPills
+            Spacer(minLength: 8)
+            rightCluster
+        }
+        .padding(.horizontal, Theme.Spacing.small)
+        .padding(.vertical, 4)
+    }
+
+    private var topLine: some View {
+        HStack(spacing: 6) {
+            leftCluster(breadcrumbMaxWidth: 200)
+            Spacer(minLength: 8)
+            rightCluster
+        }
+        .padding(.horizontal, Theme.Spacing.small)
+        .frame(height: 40)
+    }
+
+    private func leftCluster(breadcrumbMaxWidth: CGFloat) -> some View {
+        HStack(spacing: 2) {
+            iconButton(
+                systemName: "sidebar.left",
+                help: isFullScreen ? "Show sidebar" : "Hide sidebar",
+                size: 32,
+                action: onToggleFullScreen
+            )
             Button(action: onBackToLibrary) {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
@@ -179,6 +224,7 @@ public struct PageEditorView: View {
                         .font(.system(size: 13))
                 }
                 .foregroundStyle(Theme.Ink.secondary)
+                .frame(height: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -188,12 +234,17 @@ public struct PageEditorView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.Ink.secondary)
                 .lineLimit(1)
-                .padding(.leading, 6)
+                .truncationMode(.tail)
+                .frame(maxWidth: breadcrumbMaxWidth, alignment: .leading)
+                .layoutPriority(-1)
+                .padding(.leading, 4)
+        }
+    }
 
-            Spacer()
-
-            // Edit mode pill (guide photo). Read arrives with reader
-            // mode in Stage 3; no fake segment until then.
+    private var rightCluster: some View {
+        HStack(spacing: 2) {
+            // Edit mode pill. Read arrives with reader mode in
+            // Stage 3; no fake segment until then.
             Text("Edit")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.Ink.onFilled)
@@ -202,50 +253,23 @@ public struct PageEditorView: View {
                 .background(Theme.Ink.filled, in: Capsule())
                 .accessibilityLabel("Edit mode")
 
-            iconButton(systemName: "arrow.uturn.backward", help: "Undo", isEnabled: canUndo) {
+            iconButton(systemName: "arrow.uturn.backward", help: "Undo", isEnabled: canUndo, size: 32) {
                 undoTriggerCount += 1
             }
-            iconButton(systemName: "arrow.uturn.forward", help: "Redo", isEnabled: canRedo) {
+            iconButton(systemName: "arrow.uturn.forward", help: "Redo", isEnabled: canRedo, size: 32) {
                 redoTriggerCount += 1
             }
             iconButton(
                 systemName: page.isBookmarked ? "bookmark.fill" : "bookmark",
-                help: page.isBookmarked ? "Remove bookmark" : "Bookmark this page"
+                help: page.isBookmarked ? "Remove bookmark" : "Bookmark this page",
+                size: 32
             ) {
                 viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
             }
-            iconButton(systemName: "square.and.arrow.up", help: "Share page as PDF") {
+            iconButton(systemName: "square.and.arrow.up", help: "Share page as PDF", size: 32) {
                 sharePageAsPDF()
             }
-            Menu {
-                Button {
-                    viewModel.createPage(in: section.id, notebookID: notebook.id, afterPageID: page.id)
-                } label: {
-                    Label("Add Page Below", systemImage: "plus")
-                }
-                Button {
-                    viewModel.toggleBookmark(id: page.id, in: section.id, notebookID: notebook.id)
-                } label: {
-                    Label(page.isBookmarked ? "Remove Bookmark" : "Bookmark Page", systemImage: "bookmark")
-                }
-                Button(action: onToggleFullScreen) {
-                    Label(
-                        isFullScreen ? "Show Sidebars" : "Hide Sidebars",
-                        systemImage: "sidebar.left"
-                    )
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Theme.Ink.primary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .help("More")
-            .accessibilityLabel("More")
         }
-        .padding(.horizontal, Theme.Spacing.small)
-        .frame(height: 40)
     }
 
     private func sharePageAsPDF() {
@@ -267,12 +291,10 @@ public struct PageEditorView: View {
         }
     }
 
-    // MARK: - Tool row: every tool visible at once
+    // MARK: - Twin tool pills: every tool visible at once
 
-    private var editorToolRow: some View {
-        HStack(spacing: 12) {
-            Spacer(minLength: 0)
-
+    private var toolPills: some View {
+        HStack(spacing: 10) {
             // Drawing group
             HStack(spacing: 2) {
                 DrawingToolButtons(toolState: $viewModel.toolState, presets: $viewModel.toolSizePresets)
@@ -291,7 +313,7 @@ public struct PageEditorView: View {
                     viewModel.isScribbleToEraseEnabled.toggle()
                 }
             }
-            .padding(4)
+            .padding(3)
             .background(Theme.Ink.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
 
@@ -322,20 +344,10 @@ public struct PageEditorView: View {
                     viewModel.createPage(in: section.id, notebookID: notebook.id, afterPageID: page.id)
                 }
             }
-            .padding(4)
+            .padding(3)
             .background(Theme.Ink.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.Ink.hairline, lineWidth: Theme.Metrics.hairlineWidth))
-
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, Theme.Spacing.small)
-        .padding(.vertical, 6)
-    }
-
-    private var toolDivider: some View {
-        Divider()
-            .frame(height: 20)
-            .padding(.horizontal, 4)
     }
 
     /// Small flat icon button; selected = filled ink circle, paper icon.
@@ -344,13 +356,14 @@ public struct PageEditorView: View {
         help: String,
         isSelected: Bool = false,
         isEnabled: Bool = true,
+        size: CGFloat = 36,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(isSelected ? Theme.Ink.onFilled : Theme.Ink.primary)
-                .frame(width: 36, height: 36)
+                .frame(width: size, height: size)
                 .background(isSelected ? Theme.Ink.filled : Color.clear, in: Circle())
                 .contentShape(Circle())
         }
