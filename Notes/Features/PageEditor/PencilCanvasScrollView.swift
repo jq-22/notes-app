@@ -187,16 +187,30 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         pageContainer.clipsToBounds = false
 
         // 1. Background paper layer (SwiftUI PaperBackgroundView)
-        let paperHost = UIHostingController(rootView: PaperBackgroundView(paperType: paperType, geometryScale: Self.canvasScaleFactor))
-        paperHost.view.frame = pageContainer.bounds
-        paperHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // Same pattern as the objects/lasso overlays: A4 bounds in
+        // page points, mapped onto the scaled container by a
+        // transform. A hosting view framed at the full 5x canvas
+        // size gets resized by SwiftUI to its intrinsic/window size
+        // and anchored top-left, which squished the rules into the
+        // top-left of the page. sizingOptions = [] stops the host
+        // resizing itself; safeAreaRegions = [] stops safe-area
+        // insets (e.g. sidebar open) shrinking the paper.
+        let paperHost = UIHostingController(rootView: PaperBackgroundView(paperType: paperType))
+        paperHost.sizingOptions = []
+        paperHost.safeAreaRegions = []
+        paperHost.view.bounds = CGRect(origin: .zero, size: PageGeometry.a4Size)
+        paperHost.view.center = CGPoint(x: pageContainer.bounds.midX, y: pageContainer.bounds.midY)
+        paperHost.view.transform = CGAffineTransform(scaleX: Self.canvasScaleFactor, y: Self.canvasScaleFactor)
+        paperHost.view.autoresizingMask = []
         paperHost.view.isUserInteractionEnabled = false
+        pageContainer.paperView = paperHost.view
         pageContainer.addSubview(paperHost.view)
 
         // 2. PageObjects overlay layer (Basic Shapes, Images, Library/Stroke objects + unified handles)
         // Expand hosting frame by 80pt on each side (with safeAreaRegions = []) so handles/toolbars extending
         // outside A4 bounds (e.g. top-edge rotate handle above y = 0) remain hit-testable without shifting coordinates.
         let objectsHost = UIHostingController(rootView: context.coordinator.makeObjectsOverlayView())
+        objectsHost.sizingOptions = []
         objectsHost.safeAreaRegions = []
         // Overlay stays in A4 page coordinates; a scale transform
         // maps it onto the scaled container so gestures, object
@@ -226,6 +240,9 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         // 4. Freehand Lasso overlay layer
         let lassoHost = UIHostingController(rootView: context.coordinator.makeLassoOverlayView())
+        lassoHost.sizingOptions = []
+        lassoHost.safeAreaRegions = []
+        pageContainer.lassoView = lassoHost.view
         lassoHost.view.bounds = CGRect(origin: .zero, size: PageGeometry.a4Size)
         lassoHost.view.center = CGPoint(x: pageContainer.bounds.midX, y: pageContainer.bounds.midY)
         lassoHost.view.transform = CGAffineTransform(scaleX: Self.canvasScaleFactor, y: Self.canvasScaleFactor)
@@ -835,14 +852,14 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             if scaleChanged || lastPaperType != parent.paperType {
                 lastPaperType = parent.paperType
                 if let paperView = paperHostingController?.view {
-                    // Paper bounds are already canvasScaleFactor x A4,
-                    // so its raster scale is effective/canvasScaleFactor.
-                    Self.applyContentScaleFactor(effectiveScale / PencilCanvasScrollView.canvasScaleFactor, to: paperView)
+                    // Paper is in A4 page points under a
+                    // canvasScaleFactor transform (like objects), so
+                    // its raster scale is display x zoom, capped.
+                    Self.applyContentScaleFactor(min(effectiveScale, 6), to: paperView)
                 }
                 paperHostingController?.rootView = PaperBackgroundView(
                     paperType: parent.paperType,
-                    displayScale: effectiveScale / PencilCanvasScrollView.canvasScaleFactor,
-                    geometryScale: PencilCanvasScrollView.canvasScaleFactor
+                    displayScale: min(effectiveScale, 6)
                 )
             }
 
@@ -1427,6 +1444,19 @@ final class CenteringScrollView: UIScrollView {
 /// (e.g. top-edge rotate handles sticking out above `y = 0`) when an object is selected.
 private final class PageContainerView: UIView {
     weak var objectsView: UIView?
+    weak var paperView: UIView?
+    weak var lassoView: UIView?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Re-pin the transformed SwiftUI layers to the container
+        // centre on every layout (rotation, sidebar show/hide) so
+        // none can drift or shrink to a stale frame.
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        paperView?.center = centre
+        objectsView?.center = centre
+        lassoView?.center = centre
+    }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let hit = super.hitTest(point, with: event) {
