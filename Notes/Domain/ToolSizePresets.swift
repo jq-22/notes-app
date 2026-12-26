@@ -8,6 +8,7 @@
 //  UserDefaults. Pure value type, clamped to each tool's width range.
 //  Dependencies: Foundation, CoreGraphics (DrawingToolState ranges).
 //  Tested in: NotesTests/Domain/ToolSizePresetsTests.swift
+//  (CI retrigger after runner-capacity cancellation.)
 //
 
 import CoreGraphics
