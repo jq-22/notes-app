@@ -101,6 +101,18 @@ final class InMemoryPageStore: PageStore, @unchecked Sendable {
 @MainActor
 struct LibraryViewModelTests {
 
+    @Test("Creating a notebook stores the chosen cover style")
+    func createNotebookStoresCoverStyle() {
+        let store = InMemoryPageStore()
+        let vm = LibraryViewModel(store: store)
+        let notebook = vm.createNotebook(title: "Covers", defaultPaperType: .lined, coverStyle: .arcs)
+        #expect(notebook.coverStyle == .arcs)
+        #expect(store.storedNotebooks.first?.coverStyle == .arcs)
+        vm.setNotebookCoverStyle(id: notebook.id, to: .minimalLine)
+        #expect(vm.notebooks.first?.coverStyle == .minimalLine)
+        #expect(store.storedNotebooks.first?.coverStyle == .minimalLine)
+    }
+
     @Test("Creating a notebook 'Test' with two sections and mixed paper types persists and restores cleanly")
     func createStructureAndRestore() throws {
         let store = InMemoryPageStore()

@@ -87,6 +87,47 @@ public enum Theme {
         public static let handleIcon = Color.accentColor
     }
 
+    // MARK: - Monochrome Redesign Tokens (Stage 1)
+    /// Strict black-and-white identity: ink on paper in light mode, paper-white on
+    /// black in dark mode. No coloured accent in redesigned surfaces.
+    public enum Ink {
+        /// Primary foreground / ink.
+        public static let primary = Color.primary
+        /// Page / app background.
+        public static let paper = Color(uiColor: .systemBackground)
+        /// Slightly raised surface (sidebar, sheet, popover).
+        public static let surface = Color(uiColor: .secondarySystemBackground)
+        /// Hairline rules and cover outlines.
+        public static let hairline = Color.primary.opacity(0.16)
+        /// Secondary text.
+        public static let secondary = Color.secondary
+        /// Filled primary button background (inverts with appearance).
+        public static let filled = Color.primary
+        /// Text on a filled primary button.
+        public static let onFilled = Color(uiColor: .systemBackground)
+        /// Dashed "new" tile / empty-state outline.
+        public static let dashedOutline = Color.primary.opacity(0.35)
+    }
+
+    public enum Metrics {
+        public static let hairlineWidth: CGFloat = 1
+        public static let sidebarWidth: CGFloat = 248
+        public static let coverCornerRadius: CGFloat = 6
+        public static let sheetCornerRadius: CGFloat = 16
+        public static let controlCornerRadius: CGFloat = 10
+        public static let coverAspectRatio: CGFloat = 0.72 // width / height, notebook-like
+        public static let gridMinimumCoverWidth: CGFloat = 168
+    }
+
+    public enum Typography {
+        public static let wordmark = Font.system(.title3, design: .default).weight(.semibold)
+        public static let eyebrow = Font.caption.weight(.semibold)
+        public static let screenTitle = Font.largeTitle.weight(.semibold)
+        public static let coverTitle = Font.subheadline.weight(.semibold)
+        public static let coverMeta = Font.caption
+        public static let sidebarRow = Font.body
+    }
+
     // MARK: - Elevation & Shadow Tokens
     public enum Shadows {
         public struct ShadowToken: Equatable, Sendable {
@@ -144,4 +185,57 @@ public extension View {
     func themeShadow(_ token: Theme.Shadows.ShadowToken) -> some View {
         self.shadow(color: token.color, radius: token.radius, x: token.x, y: token.y)
     }
+}
+
+// MARK: - Monochrome Toggle
+
+/// Switch that stays readable under the app's monochrome `.tint(.primary)`:
+/// the system switch paints track and thumb both white in dark mode, so the
+/// on state was invisible. Here on = filled ink track with a paper thumb
+/// (white track/black thumb in dark, black track/white thumb in light);
+/// off = muted track with a hairline-outlined paper thumb.
+public struct MonochromeToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer()
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    configuration.isOn.toggle()
+                }
+            } label: {
+                Capsule()
+                    .fill(configuration.isOn ? Theme.Ink.filled : Theme.Ink.primary.opacity(0.15))
+                    .frame(width: 51, height: 31)
+                    .overlay(
+                        Capsule()
+                            .stroke(Theme.Ink.primary.opacity(configuration.isOn ? 0 : 0.35),
+                                    lineWidth: Theme.Metrics.hairlineWidth)
+                    )
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(Theme.Ink.paper)
+                            .overlay(
+                                Circle()
+                                    .stroke(Theme.Ink.primary.opacity(0.35),
+                                            lineWidth: Theme.Metrics.hairlineWidth)
+                            )
+                            .frame(width: 27, height: 27)
+                            .padding(2)
+                    }
+            }
+            .buttonStyle(.plain)
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) {
+                configuration.label
+            }
+        }
+    }
+}
+
+public extension ToggleStyle where Self == MonochromeToggleStyle {
+    static var monochrome: MonochromeToggleStyle { MonochromeToggleStyle() }
 }

@@ -2,10 +2,10 @@
 //  LibraryRootView.swift
 //  Notes
 //
-//  Responsibility: Three-column NavigationSplitView for iPad:
-//    1. Sidebar: Notebooks (create, rename, change default paper type, reorder, delete with confirmation)
-//    2. Content: Sections & Pages inside the selected notebook (create, rename, reorder, delete with confirmation, page thumbnails)
-//    3. Detail: Selected A4 page view with paper background & page controls.
+//  Responsibility: Stage 1 redesign shell. Lands on LibraryHomeView
+//  (sidebar + notebook covers); opening a notebook shows the existing
+//  sections/pages column and editor detail. Rename/delete dialogs and
+//  PDF sharing live here and are shared by both surfaces.
 //  Also observes scenePhase to flush any pending state when the app backgrounds, and presents save/load errors via alert.
 //  Dependencies: SwiftUI, UIKit, Domain, DesignSystem, LibraryViewModel, PageThumbnailView, PageEditorView, PagePDFExporter.
 //
@@ -17,7 +17,11 @@ public struct LibraryRootView: View {
     @Bindable var viewModel: LibraryViewModel
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
+
+    /// Stage 1 redesign: the app lands on the library home; opening a
+    /// notebook swaps to the existing sections/pages/editor flow.
+    @State private var isNotebookOpen: Bool = false
 
     // Rename dialog state
     @State private var renameTarget: RenameTarget?
@@ -38,13 +42,32 @@ public struct LibraryRootView: View {
     }
 
     public var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            notebookSidebar
-        } content: {
-            sectionAndPageColumn
-        } detail: {
-            detailColumn
+        Group {
+            if isNotebookOpen {
+                NavigationSplitView(columnVisibility: $columnVisibility) {
+                    sectionAndPageColumn
+                } detail: {
+                    detailColumn
+                }
+            } else {
+                LibraryHomeView(
+                    viewModel: viewModel,
+                    onOpenNotebook: { notebookID in
+                        viewModel.selectedNotebookID = notebookID
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            isNotebookOpen = true
+                        }
+                    },
+                    onRenameNotebook: { notebook in
+                        beginRename(.notebook(id: notebook.id, currentTitle: notebook.title))
+                    },
+                    onDeleteNotebook: { notebook in
+                        deleteTarget = .notebook(id: notebook.id, title: notebook.title)
+                    }
+                )
+            }
         }
+        .tint(.primary)
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {
                 viewModel.saveNow()
@@ -109,111 +132,7 @@ public struct LibraryRootView: View {
         }
     }
 
-    // MARK: - Column 1: Notebooks Sidebar
-
-    private var notebookSidebar: some View {
-        List(selection: $viewModel.selectedNotebookID) {
-            ForEach(viewModel.notebooks) { notebook in
-                HStack(spacing: Theme.Spacing.small) {
-                    Image(systemName: "book.closed.fill")
-                        .foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(notebook.title)
-                            .font(Theme.Fonts.rowTitle)
-                        Text("\(notebook.sections.count) section\(notebook.sections.count == 1 ? "" : "s") • \(notebook.defaultPaperType.displayName)")
-                            .font(Theme.Fonts.rowSubtitle)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .tag(notebook.id)
-                .contextMenu {
-                    Button {
-                        beginRename(.notebook(id: notebook.id, currentTitle: notebook.title))
-                    } label: {
-                        Label("Rename Notebook", systemImage: "pencil")
-                    }
-
-                    Menu {
-                        ForEach(PaperType.allCases) { paper in
-                            Button {
-                                viewModel.setNotebookDefaultPaperType(id: notebook.id, to: paper)
-                            } label: {
-                                if notebook.defaultPaperType == paper {
-                                    Label(paper.displayName, systemImage: "checkmark")
-                                } else {
-                                    Label(paper.displayName, systemImage: paper.systemImageName)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Default Paper (\(notebook.defaultPaperType.displayName))", systemImage: notebook.defaultPaperType.systemImageName)
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        deleteTarget = .notebook(id: notebook.id, title: notebook.title)
-                    } label: {
-                        Label("Delete Notebook", systemImage: "trash")
-                    }
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
-                        deleteTarget = .notebook(id: notebook.id, title: notebook.title)
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    Button {
-                        beginRename(.notebook(id: notebook.id, currentTitle: notebook.title))
-                    } label: {
-                        Label("Rename", systemImage: "pencil")
-                    }
-                    .tint(.blue)
-                }
-            }
-            .onMove { source, destination in
-                viewModel.moveNotebooks(fromOffsets: source, toOffset: destination)
-            }
-        }
-        .navigationTitle("Notebooks")
-        .overlay {
-            if viewModel.notebooks.isEmpty {
-                ContentUnavailableView {
-                    Label("No Notebooks", systemImage: "books.vertical")
-                } description: {
-                    Text("Create your first notebook for a module or project.")
-                } actions: {
-                    Button("New Notebook") {
-                        viewModel.createNotebook()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                EditButton()
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(PaperType.allCases) { paper in
-                        Button {
-                            viewModel.createNotebook(defaultPaperType: paper)
-                        } label: {
-                            Label("New \(paper.displayName) Notebook", systemImage: paper.systemImageName)
-                        }
-                    }
-                } label: {
-                    Label("New Notebook", systemImage: "plus")
-                } primaryAction: {
-                    viewModel.createNotebook()
-                }
-                .help("Create a new notebook")
-            }
-        }
-    }
-
-    // MARK: - Column 2: Sections and Pages
+    // MARK: - Sections and Pages (opened notebook)
 
     @ViewBuilder
     private var sectionAndPageColumn: some View {
@@ -226,6 +145,14 @@ public struct LibraryRootView: View {
             .navigationTitle(notebook.title)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            isNotebookOpen = false
+                        }
+                    } label: {
+                        Label("Library", systemImage: "chevron.left")
+                    }
+                    .accessibilityLabel("Back to Library")
                     EditButton()
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -251,7 +178,7 @@ public struct LibraryRootView: View {
                         viewModel.isBookmarkFilterActive.toggle()
                     } label: {
                         Image(systemName: viewModel.isBookmarkFilterActive ? "bookmark.fill" : "bookmark")
-                            .foregroundStyle(viewModel.isBookmarkFilterActive ? .orange : .primary)
+                            .foregroundStyle(.primary)
                     }
                     .help(viewModel.isBookmarkFilterActive ? "Show all pages" : "Show only bookmarked pages")
 
@@ -321,7 +248,7 @@ public struct LibraryRootView: View {
                         } label: {
                             Label("Rename", systemImage: "pencil")
                         }
-                        .tint(.blue)
+                        .tint(.primary)
                     }
                 }
                 .onMove { source, destination in
@@ -393,7 +320,7 @@ public struct LibraryRootView: View {
                                             if page.isBookmarked {
                                                 Image(systemName: "bookmark.fill")
                                                     .font(.caption2)
-                                                    .foregroundStyle(.orange)
+                                                    .foregroundStyle(.primary)
                                             }
                                         }
                                         HStack(spacing: 4) {
@@ -521,7 +448,7 @@ public struct LibraryRootView: View {
                                 } label: {
                                     Label(page.isBookmarked ? "Unbookmark" : "Bookmark", systemImage: page.isBookmarked ? "bookmark.slash" : "bookmark.fill")
                                 }
-                                .tint(.orange)
+                                .tint(.primary)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
@@ -539,7 +466,7 @@ public struct LibraryRootView: View {
                                 } label: {
                                     Label("Rename", systemImage: "pencil")
                                 }
-                                .tint(.blue)
+                                .tint(.primary)
                             }
                         }
                         .onMove { source, destination in
@@ -699,7 +626,7 @@ public struct LibraryRootView: View {
         }
     }
 
-    // MARK: - Column 3: Detail Page View
+    // MARK: - Detail Page View
 
     @ViewBuilder
     private var detailColumn: some View {
@@ -714,7 +641,7 @@ public struct LibraryRootView: View {
                 isFullScreen: columnVisibility == .detailOnly,
                 onToggleFullScreen: {
                     withAnimation {
-                        columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+                        columnVisibility = (columnVisibility == .detailOnly) ? .doubleColumn : .detailOnly
                     }
                 }
             )

@@ -11,6 +11,67 @@
 
 import Foundation
 
+/// Front-cover design chosen at creation (changeable later from the library).
+/// Raw values are persisted in notebooks.json — do not rename cases.
+/// The retired "geometric" (diagonal cross) raw value decodes to `.arcs`.
+public enum NotebookCoverStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case plain
+    case arcs
+    case offsetSquares
+    case bauhaus
+    case minimalLine
+    case grid
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .plain: return "Plain"
+        case .arcs: return "Arcs"
+        case .offsetSquares: return "Squares"
+        case .bauhaus: return "Bauhaus"
+        case .minimalLine: return "Minimal Line"
+        case .grid: return "Grid"
+        }
+    }
+
+    /// Resolves a persisted raw value, migrating the retired diagonal-cross
+    /// "geometric" cover to Arcs. Unknown values return nil so callers can
+    /// fall back tolerantly instead of failing to load the library.
+    public init?(persistedRawValue: String) {
+        if persistedRawValue == "geometric" {
+            self = .arcs
+        } else if let style = NotebookCoverStyle(rawValue: persistedRawValue) {
+            self = style
+        } else {
+            return nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        guard let style = NotebookCoverStyle(persistedRawValue: rawValue) else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath,
+                                      debugDescription: "Unknown cover style: \(rawValue)"))
+        }
+        self = style
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// Cover derived from the notebook id, for notebooks saved before cover
+    /// choice existed. Stable for a given id across launches.
+    public static func deterministic(for id: UUID) -> NotebookCoverStyle {
+        let bytes = withUnsafeBytes(of: id.uuid) { Array($0) }
+        let index = Int(bytes.reduce(0) { $0 &+ UInt16($1) }) % allCases.count
+        return allCases[index]
+    }
+}
+
 public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
     public let id: UUID
     public var title: String
@@ -18,6 +79,49 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var sections: [NoteSection]
     public let createdAt: Date
     public var updatedAt: Date
+    /// Whether the user has marked this notebook as a favourite (library Favourites filter).
+    public var isFavourite: Bool
+    /// Front-cover design shown in the library grid.
+    public var coverStyle: NotebookCoverStyle
+
+    /// Total pages across all sections.
+    public var pageCount: Int { sections.reduce(0) { $0 + $1.pages.count } }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, defaultPaperType, sections, createdAt, updatedAt, isFavourite, coverStyle
+    }
+
+    /// Tolerant decoding: notebooks.json written before `isFavourite` (or the
+    /// date fields) existed must still load, with sensible defaults.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = Self.sanitizedTitle(try container.decode(String.self, forKey: .title))
+        defaultPaperType = try container.decodeIfPresent(PaperType.self, forKey: .defaultPaperType) ?? .lined
+        sections = try container.decodeIfPresent([NoteSection].self, forKey: .sections) ?? []
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? .distantPast
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        isFavourite = try container.decodeIfPresent(Bool.self, forKey: .isFavourite) ?? false
+        // Legacy notebooks.json has no coverStyle: fall back to the
+        // deterministic cover for this id. The retired "geometric" cover
+        // migrates to Arcs; unknown future raw values fall back the same
+        // way rather than failing.
+        let rawCoverStyle = try container.decodeIfPresent(String.self, forKey: .coverStyle)
+        coverStyle = rawCoverStyle.flatMap(NotebookCoverStyle.init(persistedRawValue:))
+            ?? NotebookCoverStyle.deterministic(for: id)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(defaultPaperType, forKey: .defaultPaperType)
+        try container.encode(sections, forKey: .sections)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(isFavourite, forKey: .isFavourite)
+        try container.encode(coverStyle, forKey: .coverStyle)
+    }
 
     public init(
         id: UUID = UUID(),
@@ -25,7 +129,9 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         defaultPaperType: PaperType = .lined,
         sections: [NoteSection] = [],
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        isFavourite: Bool = false,
+        coverStyle: NotebookCoverStyle? = nil
     ) {
         self.id = id
         self.title = Self.sanitizedTitle(title)
@@ -33,6 +139,19 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.sections = sections
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.isFavourite = isFavourite
+        self.coverStyle = coverStyle ?? NotebookCoverStyle.deterministic(for: id)
+    }
+
+    public mutating func setFavourite(_ favourite: Bool) {
+        // Favouriting is library organisation, not an edit: updatedAt is untouched
+        // so Date Edited sorting reflects content changes only.
+        isFavourite = favourite
+    }
+
+    public mutating func setCoverStyle(_ style: NotebookCoverStyle, now: Date = Date()) {
+        coverStyle = style
+        updatedAt = now
     }
 
     public mutating func rename(to newTitle: String, now: Date = Date()) {

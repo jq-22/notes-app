@@ -98,7 +98,7 @@ public struct PageThumbnailView: View {
                         Spacer()
                         Image(systemName: "bookmark.fill")
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.primary)
                             .padding(2.5)
                             .background(.ultraThinMaterial, in: Circle())
                             .padding(3)
