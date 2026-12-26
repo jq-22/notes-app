@@ -13,9 +13,12 @@ import Foundation
 
 /// Front-cover design chosen at creation (changeable later from the library).
 /// Raw values are persisted in notebooks.json — do not rename cases.
+/// The retired "geometric" (diagonal cross) raw value decodes to `.arcs`.
 public enum NotebookCoverStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     case plain
-    case geometric
+    case arcs
+    case offsetSquares
+    case bauhaus
     case minimalLine
     case grid
 
@@ -24,14 +27,44 @@ public enum NotebookCoverStyle: String, Codable, CaseIterable, Identifiable, Sen
     public var displayName: String {
         switch self {
         case .plain: return "Plain"
-        case .geometric: return "Geometric"
+        case .arcs: return "Arcs"
+        case .offsetSquares: return "Squares"
+        case .bauhaus: return "Bauhaus"
         case .minimalLine: return "Minimal Line"
         case .grid: return "Grid"
         }
     }
 
-    /// The cover a notebook had before cover choice existed: derived from
-    /// its id exactly as Stage 1 rendered it, so existing covers don't change.
+    /// Resolves a persisted raw value, migrating the retired diagonal-cross
+    /// "geometric" cover to Arcs. Unknown values return nil so callers can
+    /// fall back tolerantly instead of failing to load the library.
+    public init?(persistedRawValue: String) {
+        if persistedRawValue == "geometric" {
+            self = .arcs
+        } else if let style = NotebookCoverStyle(rawValue: persistedRawValue) {
+            self = style
+        } else {
+            return nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        guard let style = NotebookCoverStyle(persistedRawValue: rawValue) else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath,
+                                      debugDescription: "Unknown cover style: \(rawValue)"))
+        }
+        self = style
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// Cover derived from the notebook id, for notebooks saved before cover
+    /// choice existed. Stable for a given id across launches.
     public static func deterministic(for id: UUID) -> NotebookCoverStyle {
         let bytes = withUnsafeBytes(of: id.uuid) { Array($0) }
         let index = Int(bytes.reduce(0) { $0 &+ UInt16($1) }) % allCases.count
@@ -70,10 +103,11 @@ public struct Notebook: Identifiable, Codable, Equatable, Hashable, Sendable {
         updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
         isFavourite = try container.decodeIfPresent(Bool.self, forKey: .isFavourite) ?? false
         // Legacy notebooks.json has no coverStyle: fall back to the
-        // deterministic cover Stage 1 already showed for this id.
-        // Unknown future raw values fall back the same way rather than failing.
+        // deterministic cover for this id. The retired "geometric" cover
+        // migrates to Arcs; unknown future raw values fall back the same
+        // way rather than failing.
         let rawCoverStyle = try container.decodeIfPresent(String.self, forKey: .coverStyle)
-        coverStyle = rawCoverStyle.flatMap(NotebookCoverStyle.init(rawValue:))
+        coverStyle = rawCoverStyle.flatMap(NotebookCoverStyle.init(persistedRawValue:))
             ?? NotebookCoverStyle.deterministic(for: id)
     }
 

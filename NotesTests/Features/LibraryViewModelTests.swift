@@ -105,9 +105,9 @@ struct LibraryViewModelTests {
     func createNotebookStoresCoverStyle() {
         let store = InMemoryPageStore()
         let vm = LibraryViewModel(store: store)
-        let notebook = vm.createNotebook(title: "Covers", defaultPaperType: .lined, coverStyle: .geometric)
-        #expect(notebook.coverStyle == .geometric)
-        #expect(store.storedNotebooks.first?.coverStyle == .geometric)
+        let notebook = vm.createNotebook(title: "Covers", defaultPaperType: .lined, coverStyle: .arcs)
+        #expect(notebook.coverStyle == .arcs)
+        #expect(store.storedNotebooks.first?.coverStyle == .arcs)
         vm.setNotebookCoverStyle(id: notebook.id, to: .minimalLine)
         #expect(vm.notebooks.first?.coverStyle == .minimalLine)
         #expect(store.storedNotebooks.first?.coverStyle == .minimalLine)

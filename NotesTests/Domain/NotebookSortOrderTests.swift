@@ -99,6 +99,23 @@ struct NotebookSortOrderTests {
         #expect(decoded[0].coverStyle == NotebookCoverStyle.deterministic(for: id))
     }
 
+    @Test func retiredGeometricCoverDecodesToArcs() throws {
+        let id = UUID()
+        let json = """
+        [{"id":"\(id.uuidString)","title":"Cross","defaultPaperType":"lined","sections":[],"coverStyle":"geometric"}]
+        """
+        let decoded = try JSONDecoder().decode([Notebook].self, from: Data(json.utf8))
+        #expect(decoded[0].coverStyle == .arcs)
+        // Re-encoding writes the new raw value, completing the migration.
+        let reencoded = try JSONDecoder().decode(Notebook.self, from: JSONEncoder().encode(decoded[0]))
+        #expect(reencoded.coverStyle == .arcs)
+    }
+
+    @Test func coverStyleChoicesAreTheSixApprovedDesigns() {
+        #expect(NotebookCoverStyle.allCases.map(\.displayName)
+            == ["Plain", "Arcs", "Squares", "Bauhaus", "Minimal Line", "Grid"])
+    }
+
     @Test func chosenCoverStyleRoundTrips() throws {
         for style in NotebookCoverStyle.allCases {
             let nb = Notebook(title: "Cover", coverStyle: style)
@@ -113,6 +130,15 @@ struct NotebookSortOrderTests {
         let id = UUID()
         #expect(Notebook(id: id, title: "A").coverStyle == NotebookCoverStyle.deterministic(for: id))
         #expect(Notebook(id: id, title: "B").coverStyle == Notebook(id: id, title: "A").coverStyle)
+        // Stable across repeated calls, and spread across all six designs.
+        var seen: Set<NotebookCoverStyle> = []
+        for value in 0..<12 {
+            let candidate = UUID(uuidString: String(format: "%08x-0000-0000-0000-000000000000", value))!
+            #expect(NotebookCoverStyle.deterministic(for: candidate)
+                == NotebookCoverStyle.deterministic(for: candidate))
+            seen.insert(NotebookCoverStyle.deterministic(for: candidate))
+        }
+        #expect(seen == Set(NotebookCoverStyle.allCases))
     }
 
     @Test func setCoverStyleUpdatesStyleAndEditedDate() {

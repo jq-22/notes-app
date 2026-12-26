@@ -480,9 +480,10 @@ public struct LibraryHomeView: View {
 
 // MARK: - Notebook cover
 
-/// Monochrome cover designs (plain / geometric / minimal line / grid).
-/// The style is chosen at creation and stored on the notebook; notebooks
-/// from before cover choice decode to their deterministic Stage 1 cover.
+/// Monochrome cover designs (plain / arcs / squares / bauhaus / minimal
+/// line / grid). The style is chosen at creation and stored on the
+/// notebook; notebooks from before cover choice decode to their
+/// deterministic cover.
 private struct NotebookCoverView: View {
     let notebook: Notebook
 
@@ -530,14 +531,54 @@ private struct NotebookCoverArt: View {
                 switch style {
                 case .plain: // Printed name only
                     Color.clear
-                case .geometric: // Diagonal cross
-                    Path { path in
-                        path.move(to: CGPoint(x: w * 0.18, y: h * 0.14))
-                        path.addLine(to: CGPoint(x: w * 0.86, y: h * 0.86))
-                        path.move(to: CGPoint(x: w * 0.86, y: h * 0.14))
-                        path.addLine(to: CGPoint(x: w * 0.18, y: h * 0.86))
+                case .arcs: // Concentric quarter-circles from the bottom-right
+                    ZStack {
+                        ForEach(Array(([0.75, 0.56, 0.37] as [CGFloat]).enumerated()), id: \.offset) { index, fraction in
+                            Circle()
+                                .stroke(Theme.Ink.primary.opacity([0.35, 0.50, 0.70][index]),
+                                        lineWidth: 1.5)
+                                .frame(width: w * fraction * 2, height: w * fraction * 2)
+                                .position(x: w, y: h)
+                        }
+                        Circle()
+                            .fill(Theme.Ink.primary.opacity(0.85))
+                            .frame(width: w * 0.36, height: w * 0.36)
+                            .position(x: w, y: h)
                     }
-                    .stroke(Theme.Ink.primary.opacity(0.45), lineWidth: 1.5)
+                case .offsetSquares: // Layered square outlines drifting lower-right
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { step in
+                            Rectangle()
+                                .stroke(Theme.Ink.primary.opacity([0.45, 0.30, 0.75][step]),
+                                        lineWidth: 1.5)
+                                .frame(width: w * 0.52, height: w * 0.52)
+                                .position(x: w * (0.46 + 0.09 * CGFloat(step)),
+                                          y: h * (0.36 + 0.07 * CGFloat(step)) + w * 0.26)
+                        }
+                    }
+                case .bauhaus: // Filled circle over an arc and baseline rule
+                    ZStack {
+                        Circle()
+                            .fill(Theme.Ink.primary.opacity(0.90))
+                            .frame(width: w * 0.52, height: w * 0.52)
+                            .position(x: w * 0.69, y: h * 0.54)
+                        Path { path in
+                            path.addArc(center: CGPoint(x: w * 0.55, y: h * 0.86),
+                                        radius: w * 0.36,
+                                        startAngle: .degrees(180),
+                                        endAngle: .degrees(0),
+                                        clockwise: false)
+                        }
+                        .stroke(Theme.Ink.primary.opacity(0.55), lineWidth: 1.5)
+                        Rectangle()
+                            .fill(Theme.Ink.primary.opacity(0.55))
+                            .frame(width: w * 0.72, height: 1.5)
+                            .position(x: w * 0.55, y: h * 0.86)
+                        Circle()
+                            .stroke(Theme.Ink.primary.opacity(0.70), lineWidth: 1.5)
+                            .frame(width: w * 0.07, height: w * 0.07)
+                            .position(x: w * 0.29, y: h * 0.39)
+                    }
                 case .minimalLine: // Ruled lines
                     VStack(alignment: .leading, spacing: h * 0.09) {
                         ForEach(0..<6, id: \.self) { _ in
@@ -640,7 +681,11 @@ private struct NewNotebookSheet: View {
                     .font(Theme.Typography.eyebrow)
                     .tracking(2)
                     .foregroundStyle(Theme.Ink.secondary)
-                HStack(alignment: .top, spacing: Theme.Spacing.medium) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.medium),
+                                   count: 3),
+                    spacing: Theme.Spacing.medium
+                ) {
                     ForEach(NotebookCoverStyle.allCases) { style in
                         coverOption(style)
                     }
@@ -676,7 +721,7 @@ private struct NewNotebookSheet: View {
             Spacer(minLength: 0)
         }
         .padding(Theme.Spacing.xLarge)
-        .frame(minWidth: 540, minHeight: 680)
+        .frame(minWidth: 560, minHeight: 740)
         .background(Theme.Ink.paper)
         .onAppear { titleFocused = true }
     }
@@ -689,6 +734,7 @@ private struct NewNotebookSheet: View {
             VStack(spacing: Theme.Spacing.small) {
                 NotebookCoverArt(style: style)
                     .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
+                    .frame(height: 108)
                     .frame(maxWidth: .infinity)
                     .background(Theme.Ink.surface.opacity(0.65))
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.coverCornerRadius))
