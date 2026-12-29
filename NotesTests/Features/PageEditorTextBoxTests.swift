@@ -491,14 +491,21 @@ struct PageEditorTextBoxTests {
         // Verify UIScribbleInteraction is attached to UITextView
         #expect(tv.interactions.contains { $0 is UIScribbleInteraction })
 
+        // The page container is built at canvasScaleFactor x A4 size
+        // (hi-res ink), so hit-test points are page points x scale.
+        let s = PencilCanvasScrollView.canvasScaleFactor
+        func pagePoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x * s, y: y * s)
+        }
+
         // Corner centers, 4pt inner corner dots, and top border edges must NOT route to UITextView
-        #expect(!isDescendant(pageContainer.hitTest(CGPoint(x: 160, y: 100), with: nil), of: tv))
-        #expect(!isDescendant(pageContainer.hitTest(CGPoint(x: 164, y: 104), with: nil), of: tv))
-        #expect(!isDescendant(pageContainer.hitTest(CGPoint(x: 290, y: 100), with: nil), of: tv))
-        #expect(!isDescendant(pageContainer.hitTest(CGPoint(x: 290, y: 105), with: nil), of: tv))
+        #expect(!isDescendant(pageContainer.hitTest(pagePoint(160, 100), with: nil), of: tv))
+        #expect(!isDescendant(pageContainer.hitTest(pagePoint(164, 104), with: nil), of: tv))
+        #expect(!isDescendant(pageContainer.hitTest(pagePoint(290, 100), with: nil), of: tv))
+        #expect(!isDescendant(pageContainer.hitTest(pagePoint(290, 105), with: nil), of: tv))
 
         // Text interior MUST route unobstructed to UITextView
-        #expect(isDescendant(pageContainer.hitTest(CGPoint(x: 290, y: 155), with: nil), of: tv))
+        #expect(isDescendant(pageContainer.hitTest(pagePoint(290, 155), with: nil), of: tv))
 
         // 2-row toolbar pan guard covers bottom row (bounds.maxY + 64)
         let coordinator = scrollView.delegate as? PencilCanvasScrollView.Coordinator
@@ -531,7 +538,7 @@ struct PageEditorTextBoxTests {
             return
         }
         // Rotate handle sits ~19pt above top edge: y = 10 - 19 = -9
-        let rotateHandleHit = pageContainer2.hitTest(CGPoint(x: 290, y: -9), with: nil)
+        let rotateHandleHit = pageContainer2.hitTest(pagePoint(290, -9), with: nil)
         #expect(rotateHandleHit != nil)
     }
 }
