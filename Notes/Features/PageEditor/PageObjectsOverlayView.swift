@@ -20,6 +20,9 @@ public struct PageObjectsOverlayView: View {
     public let objects: [PageObject]
     public let selectedObjectID: UUID?
     public let isInteractive: Bool
+    /// Raster scale for stroke-group ink images (display scale ×
+    /// editor zoom); a fixed scale blurs when zoomed in.
+    public let renderScale: CGFloat
     public let textBoxUndoBridge: TextBoxUndoBridge?
     public let assetDataProvider: (UUID) -> Data?
     public let onSelectObject: (UUID?) -> Void
@@ -52,6 +55,7 @@ public struct PageObjectsOverlayView: View {
         objects: [PageObject],
         selectedObjectID: UUID? = nil,
         isInteractive: Bool = false,
+        renderScale: CGFloat = 2,
         textBoxUndoBridge: TextBoxUndoBridge? = nil,
         assetDataProvider: @escaping (UUID) -> Data?,
         onSelectObject: @escaping (UUID?) -> Void = { _ in },
@@ -67,6 +71,7 @@ public struct PageObjectsOverlayView: View {
         self.objects = objects
         self.selectedObjectID = selectedObjectID
         self.isInteractive = isInteractive
+        self.renderScale = renderScale
         self.textBoxUndoBridge = textBoxUndoBridge
         self.assetDataProvider = assetDataProvider
         self.onSelectObject = onSelectObject
@@ -178,7 +183,7 @@ public struct PageObjectsOverlayView: View {
                 )
                 .frame(width: object.width, height: object.height)
             } else {
-                PageObjectContentView(object: object, assetDataProvider: assetDataProvider)
+                PageObjectContentView(object: object, assetDataProvider: assetDataProvider, renderScale: renderScale)
                     .frame(width: object.width, height: object.height)
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -1620,11 +1625,14 @@ public struct PageObjectsOverlayView: View {
 public struct PageObjectContentView: View {
     public let object: PageObject
     public let assetDataProvider: (UUID) -> Data?
+    /// Raster scale for stroke-group ink (display scale × zoom).
+    public let renderScale: CGFloat
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(object: PageObject, assetDataProvider: @escaping (UUID) -> Data?) {
+    public init(object: PageObject, assetDataProvider: @escaping (UUID) -> Data?, renderScale: CGFloat = 2) {
         self.object = object
         self.assetDataProvider = assetDataProvider
+        self.renderScale = renderScale
     }
 
     public var body: some View {
@@ -1702,7 +1710,8 @@ public struct PageObjectContentView: View {
                 sourceSize: CGSize(width: sourceW, height: sourceH),
                 targetSize: CGSize(width: object.width, height: object.height),
                 tintOverride: tintOverride,
-                colorScheme: colorScheme
+                colorScheme: colorScheme,
+                renderScale: renderScale
             ) {
                 Image(uiImage: image)
                     .resizable()
@@ -1741,7 +1750,8 @@ public struct PageObjectContentView: View {
         sourceSize: CGSize,
         targetSize: CGSize,
         tintOverride: InkColorPreset?,
-        colorScheme: ColorScheme = .light
+        colorScheme: ColorScheme = .light,
+        renderScale: CGFloat = 2
     ) -> UIImage? {
         guard var drawing = try? PKDrawing(data: drawingData), !drawing.strokes.isEmpty else {
             return nil
@@ -1766,9 +1776,15 @@ public struct PageObjectContentView: View {
         let traitCollection = UITraitCollection(
             userInterfaceStyle: colorScheme == .dark ? .dark : .light
         )
+        // Rasterise at the scale the ink will actually be shown at:
+        // display × zoom, further multiplied when the object has
+        // been enlarged beyond its source size. A fixed 2× render
+        // magnified by zoom/enlargement is what looked ghosted.
+        let enlargement = sourceSize.width > 0 ? targetSize.width / sourceSize.width : 1
+        let imageScale = min(max(renderScale * max(enlargement, 1), 0.5), 16)
         var rendered: UIImage?
         traitCollection.performAsCurrent {
-            rendered = drawing.image(from: bounds, scale: 2.0)
+            rendered = drawing.image(from: bounds, scale: imageScale)
         }
         return rendered
     }

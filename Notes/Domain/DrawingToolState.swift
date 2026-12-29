@@ -111,7 +111,9 @@ public struct DrawingToolState: Codable, Equatable, Sendable {
     // Ruler overlay toggle (independent of active tool)
     public var isRulerActive: Bool
 
-    public static let widthRange: ClosedRange<CGFloat> = 1.0...24.0
+    /// Pen width range. Allowed widths step by 0.1 pt from 0.1 to
+    /// 2.0 pt, then by 1 pt above 2.0 (see `snappedPenWidth`).
+    public static let widthRange: ClosedRange<CGFloat> = 0.1...24.0
     public static let highlighterWidthRange: ClosedRange<CGFloat> = 6.0...40.0
     public static let eraserWidthRange: ClosedRange<CGFloat> = 4.0...48.0
     public static let opacityRange: ClosedRange<CGFloat> = 0.15...1.0
@@ -132,7 +134,7 @@ public struct DrawingToolState: Codable, Equatable, Sendable {
         self.activeTool = activeTool
         self.previousInkingTool = (previousInkingTool == .eraser) ? .pen : previousInkingTool
         self.penColor = penColor
-        self.penWidth = Self.clamp(penWidth, to: Self.widthRange)
+        self.penWidth = Self.snappedPenWidth(penWidth)
         self.penOpacity = Self.clamp(penOpacity, to: Self.opacityRange)
         self.highlighterColor = highlighterColor
         self.highlighterWidth = Self.clamp(highlighterWidth, to: Self.highlighterWidthRange)
@@ -140,6 +142,32 @@ public struct DrawingToolState: Codable, Equatable, Sendable {
         self.eraserMode = eraserMode
         self.eraserWidth = Self.clamp(eraserWidth, to: Self.eraserWidthRange)
         self.isRulerActive = isRulerActive
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case activeTool, previousInkingTool, penColor, penWidth, penOpacity
+        case highlighterColor, highlighterWidth, highlighterOpacity
+        case eraserMode, eraserWidth, isRulerActive
+    }
+
+    /// Tolerant decoding through the memberwise init, so stored widths
+    /// are clamped/snapped to current ranges (e.g. a pen width saved
+    /// before 0.1 pt stepping) and missing fields take defaults.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            activeTool: try container.decodeIfPresent(DrawingToolKind.self, forKey: .activeTool) ?? .pen,
+            previousInkingTool: try container.decodeIfPresent(DrawingToolKind.self, forKey: .previousInkingTool) ?? .pen,
+            penColor: try container.decodeIfPresent(InkColorPreset.self, forKey: .penColor) ?? .black,
+            penWidth: try container.decodeIfPresent(CGFloat.self, forKey: .penWidth) ?? 3.0,
+            penOpacity: try container.decodeIfPresent(CGFloat.self, forKey: .penOpacity) ?? 1.0,
+            highlighterColor: try container.decodeIfPresent(InkColorPreset.self, forKey: .highlighterColor) ?? .yellow,
+            highlighterWidth: try container.decodeIfPresent(CGFloat.self, forKey: .highlighterWidth) ?? 18.0,
+            highlighterOpacity: try container.decodeIfPresent(CGFloat.self, forKey: .highlighterOpacity) ?? 0.45,
+            eraserMode: try container.decodeIfPresent(EraserMode.self, forKey: .eraserMode) ?? .object,
+            eraserWidth: try container.decodeIfPresent(CGFloat.self, forKey: .eraserWidth) ?? 16.0,
+            isRulerActive: try container.decodeIfPresent(Bool.self, forKey: .isRulerActive) ?? false
+        )
     }
 
     /// Selects a tool and records `previousInkingTool` whenever `.pen` or `.highlighter` is chosen.
@@ -170,7 +198,46 @@ public struct DrawingToolState: Codable, Equatable, Sendable {
     }
 
     public mutating func setPenWidth(_ width: CGFloat) {
-        penWidth = Self.clamp(width, to: Self.widthRange)
+        penWidth = Self.snappedPenWidth(width)
+    }
+
+    // MARK: - Pen width stepping (0.1 pt to 2.0, then 1 pt)
+
+    /// Clamps to `widthRange` and snaps to the nearest allowed pen
+    /// width: 0.1, 0.2, …, 2.0, 3, 4, …, 24.
+    public static func snappedPenWidth(_ width: CGFloat) -> CGFloat {
+        let clamped = clamp(width, to: widthRange)
+        if clamped <= 2.0 {
+            return Swift.max(0.1, (clamped * 10).rounded() / 10)
+        }
+        if clamped < 2.5 {
+            // Nearest allowed width below the 2.0 → 3 jump.
+            return 2.0
+        }
+        return clamped.rounded()
+    }
+
+    /// Next allowed pen width above `width` (0.1 steps to 2.0, then
+    /// 1 pt steps), clamped at the maximum.
+    public static func penWidthSteppingUp(from width: CGFloat) -> CGFloat {
+        let snapped = snappedPenWidth(width)
+        if snapped < 2.0 {
+            return snappedPenWidth(snapped + 0.1)
+        }
+        return Swift.min(snapped + 1, widthRange.upperBound)
+    }
+
+    /// Next allowed pen width below `width` (1 pt steps down to 3,
+    /// then 2.0, then 0.1 steps), clamped at the 0.1 minimum.
+    public static func penWidthSteppingDown(from width: CGFloat) -> CGFloat {
+        let snapped = snappedPenWidth(width)
+        if snapped > 3.0 {
+            return snapped - 1
+        }
+        if snapped > 2.0 {
+            return 2.0
+        }
+        return Swift.max(snappedPenWidth(snapped - 0.1), widthRange.lowerBound)
     }
 
     public mutating func setPenOpacity(_ opacity: CGFloat) {

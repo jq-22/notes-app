@@ -5,10 +5,16 @@
 //  Responsibility: UIKit wrapper (`UIViewRepresentable`) hosting an A4 portrait `PKCanvasView` (595 x 842 pt) inside a zoomable/pannable `UIScrollView`.
 //  Design notes:
 //    - Paper background (`PaperBackgroundView` via `UIHostingController`) sits behind the transparent `PKCanvasView` inside the same zoom container view so paper and ink zoom together, while paper is never drawn into `PKDrawing`.
-//    - Default Fit-to-Screen & Snap-to-Width:
-//      * On initial layout and orientation/sidebar resize, sizes the page to fill the iPad viewport (`PageGeometry.defaultInitialZoomScale`) instead of leaving it at a tiny 1.0x box.
-//      * When pinching near the Fit-to-Width scale (`±8%`), snaps cleanly to `fitWidthZoomScale` in both Portrait and Landscape.
-//      * Double-tap toggles between Fit-to-Width and Fit-Whole-Page.
+//    - Editing fit-width zoom (Stage 2):
+//      * Minimum zoom maps the page width to the available editor width
+//        (`PageGeometry.editingMinimumZoomScale`), recomputed on
+//        rotation/resize; the page cannot be zoomed out below fit-width,
+//        zooming in for detail is unrestricted up to the maximum.
+//      * Editing opens at fit-width; a page at fit-width follows it
+//        across resizes, a zoomed-in page keeps its scale (clamped up
+//        to the new minimum if needed).
+//      * When pinching near fit-width (`±8%`), snaps cleanly to it.
+//      * Double-tap toggles between fit-width and 2x fit-width.
 //    - Swipe Page Turning at Any Zoom + Slide Animation:
 //      * Swiping left/right turns pages not only at base zoom, but also at any zoom level whenever the page fits horizontally (such as Fit-to-Width) or is scrolled to its left/right edge.
 //      * Plays a smooth horizontal page-slide transition (`CATransition` `.push`) when moving to the next or previous page.
@@ -51,6 +57,33 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
     public static let minimumZoomScale: CGFloat = 0.85
     public static let maximumZoomScale: CGFloat = 5.0
+    /// The page container (and PKCanvasView) is built at this many
+    /// times A4 size, and the scroll view zooms *down* from there:
+    /// scroll zoom 1.0 == effective zoom `canvasScaleFactor` (the
+    /// maximum), fit-width is a small scroll zoom. PencilKit ignores
+    /// `contentScaleFactor` and rasterises ink at canvas-bounds
+    /// resolution, so a page-sized canvas magnified by the scroll
+    /// view's zoom transform is a stretched bitmap (blurry ink).
+    /// Building the canvas at max-zoom size means PencilKit itself
+    /// renders the vector strokes at that size and the scroll view
+    /// never magnifies ink past its native resolution — the same
+    /// reason vector apps (Concepts) stay sharp: strokes are
+    /// re-rendered at the displayed size, never scaled up as pixels.
+    /// Stored drawings stay in A4 page points; they are transformed
+    /// by this factor on load and inverse-transformed on save.
+    public static let canvasScaleFactor: CGFloat = maximumZoomScale
+    public static var canvasSize: CGSize {
+        CGSize(width: PageGeometry.a4Width * canvasScaleFactor,
+               height: PageGeometry.a4Height * canvasScaleFactor)
+    }
+    /// Effective (page-points-to-screen-points) zoom for a raw
+    /// UIScrollView zoomScale under the scaled-canvas scheme.
+    public static func effectiveZoom(forScrollZoom scrollZoom: CGFloat) -> CGFloat {
+        scrollZoom * canvasScaleFactor
+    }
+    public static func scrollZoom(forEffectiveZoom effectiveZoom: CGFloat) -> CGFloat {
+        effectiveZoom / canvasScaleFactor
+    }
     public static let rulerScaleFactor: CGFloat = 0.75
 
     /// Minimum horizontal finger drag distance (in points) beyond the edge (or across the page) required to trigger a page turn.
@@ -129,12 +162,13 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
     public func makeUIView(context: Context) -> UIScrollView {
         let scrollView = CenteringScrollView()
         scrollView.delegate = context.coordinator
-        scrollView.minimumZoomScale = Self.minimumZoomScale
-        scrollView.maximumZoomScale = Self.maximumZoomScale
+        scrollView.minimumZoomScale = Self.scrollZoom(forEffectiveZoom: Self.minimumZoomScale)
+        scrollView.maximumZoomScale = 1.0 // == effective maximumZoomScale; never magnify past native ink resolution
+        scrollView.zoomScale = Self.scrollZoom(forEffectiveZoom: 1.5) // placeholder until first viewport size applies fit-width
         scrollView.bouncesZoom = true
         scrollView.showsHorizontalScrollIndicator = true
         scrollView.showsVerticalScrollIndicator = true
-        scrollView.backgroundColor = UIColor.secondarySystemBackground
+        scrollView.backgroundColor = UIColor.systemBackground
         scrollView.onViewportSizeChanged = { [weak coordinator = context.coordinator] newSize in
             coordinator?.handleViewportSizeChanged(newSize)
         }
@@ -143,31 +177,48 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         }
 
         // Page container at A4 portrait points (595 x 842)
-        let pageContainer = PageContainerView(frame: CGRect(origin: .zero, size: PageGeometry.a4Size))
+        let pageContainer = PageContainerView(frame: CGRect(origin: .zero, size: Self.canvasSize))
+        // Guide photo: page slightly inset with a subtle rounded
+        // hairline border; no shadow, no grey frame.
         pageContainer.backgroundColor = UIColor.systemBackground
-        pageContainer.layer.cornerRadius = Theme.CornerRadius.page
-        pageContainer.layer.borderWidth = 1.0
+        pageContainer.layer.cornerRadius = 8 * Self.canvasScaleFactor
+        pageContainer.layer.borderWidth = Self.canvasScaleFactor
         pageContainer.layer.borderColor = UIColor.separator.cgColor
-        pageContainer.layer.shadowColor = UIColor.black.cgColor
-        pageContainer.layer.shadowOpacity = 0.15
-        pageContainer.layer.shadowRadius = 14
-        pageContainer.layer.shadowOffset = CGSize(width: 0, height: 6)
+        pageContainer.clipsToBounds = false
 
         // 1. Background paper layer (SwiftUI PaperBackgroundView)
+        // Same pattern as the objects/lasso overlays: A4 bounds in
+        // page points, mapped onto the scaled container by a
+        // transform. A hosting view framed at the full 5x canvas
+        // size gets resized by SwiftUI to its intrinsic/window size
+        // and anchored top-left, which squished the rules into the
+        // top-left of the page. sizingOptions = [] stops the host
+        // resizing itself; safeAreaRegions = [] stops safe-area
+        // insets (e.g. sidebar open) shrinking the paper.
         let paperHost = UIHostingController(rootView: PaperBackgroundView(paperType: paperType))
-        paperHost.view.frame = pageContainer.bounds
-        paperHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        paperHost.view.layer.cornerRadius = Theme.CornerRadius.page
-        paperHost.view.clipsToBounds = true
+        paperHost.sizingOptions = []
+        paperHost.safeAreaRegions = []
+        paperHost.view.bounds = CGRect(origin: .zero, size: PageGeometry.a4Size)
+        paperHost.view.center = CGPoint(x: pageContainer.bounds.midX, y: pageContainer.bounds.midY)
+        paperHost.view.transform = CGAffineTransform(scaleX: Self.canvasScaleFactor, y: Self.canvasScaleFactor)
+        paperHost.view.autoresizingMask = []
         paperHost.view.isUserInteractionEnabled = false
+        pageContainer.paperView = paperHost.view
         pageContainer.addSubview(paperHost.view)
 
         // 2. PageObjects overlay layer (Basic Shapes, Images, Library/Stroke objects + unified handles)
         // Expand hosting frame by 80pt on each side (with safeAreaRegions = []) so handles/toolbars extending
         // outside A4 bounds (e.g. top-edge rotate handle above y = 0) remain hit-testable without shifting coordinates.
         let objectsHost = UIHostingController(rootView: context.coordinator.makeObjectsOverlayView())
+        objectsHost.sizingOptions = []
         objectsHost.safeAreaRegions = []
-        objectsHost.view.frame = pageContainer.bounds.insetBy(dx: -80, dy: -80)
+        // Overlay stays in A4 page coordinates; a scale transform
+        // maps it onto the scaled container so gestures, object
+        // frames and hit-testing keep working in page points.
+        objectsHost.view.bounds = CGRect(origin: .zero, size: CGSize(
+            width: PageGeometry.a4Width + 160, height: PageGeometry.a4Height + 160))
+        objectsHost.view.center = CGPoint(x: pageContainer.bounds.midX, y: pageContainer.bounds.midY)
+        objectsHost.view.transform = CGAffineTransform(scaleX: Self.canvasScaleFactor, y: Self.canvasScaleFactor)
         objectsHost.view.autoresizingMask = []
         objectsHost.view.backgroundColor = .clear
         objectsHost.view.isOpaque = false
@@ -189,8 +240,13 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         // 4. Freehand Lasso overlay layer
         let lassoHost = UIHostingController(rootView: context.coordinator.makeLassoOverlayView())
-        lassoHost.view.frame = pageContainer.bounds
-        lassoHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        lassoHost.sizingOptions = []
+        lassoHost.safeAreaRegions = []
+        pageContainer.lassoView = lassoHost.view
+        lassoHost.view.bounds = CGRect(origin: .zero, size: PageGeometry.a4Size)
+        lassoHost.view.center = CGPoint(x: pageContainer.bounds.midX, y: pageContainer.bounds.midY)
+        lassoHost.view.transform = CGAffineTransform(scaleX: Self.canvasScaleFactor, y: Self.canvasScaleFactor)
+        lassoHost.view.autoresizingMask = []
         lassoHost.view.backgroundColor = .clear
         lassoHost.view.isOpaque = false
         lassoHost.view.isUserInteractionEnabled = isLassoModeActive
@@ -203,13 +259,13 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         scrollView.addSubview(pageContainer)
         scrollView.pageContainerView = pageContainer
-        scrollView.contentSize = PageGeometry.a4Size
+        scrollView.contentSize = Self.canvasSize
 
         // Critical: Restrict scrollView panning exclusively to fingers (.direct).
         // Apple Pencil (.pencil) touches will NEVER scroll/move the canvas, guaranteeing 100% inking to PKCanvasView!
         scrollView.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
 
-        // Double-tap with finger to toggle between Fit-Width and Fit-Whole-Page
+        // Double-tap with finger to toggle between fit-width and 2x fit-width
         let doubleTap = UITapGestureRecognizer(
             target: context.coordinator,
             action: #selector(Coordinator.handleDoubleTap(_:))
@@ -248,13 +304,10 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
     public func updateUIView(_ scrollView: UIScrollView, context: Context) {
         context.coordinator.parent = self
-        let screenScale = scrollView.window?.screen.scale ?? UIScreen.main.scale
-        let clampedZoom = min(max(scrollView.zoomScale, 1.0), PencilCanvasScrollView.maximumZoomScale)
-        let effectiveScale = screenScale * clampedZoom
-        context.coordinator.paperHostingController?.rootView = PaperBackgroundView(
-            paperType: paperType,
-            displayScale: effectiveScale
-        )
+        // Keep every page layer (paper, objects, live ink, lasso)
+        // rasterising at display scale × current zoom; deduped
+        // inside, so this is cheap on unrelated updates.
+        context.coordinator.updateRenderScale(for: Self.effectiveZoom(forScrollZoom: scrollView.zoomScale), in: scrollView)
         context.coordinator.loadPageIfNeeded(pageID: pageID, data: initialDrawingData, objects: pageObjects)
         if context.coordinator.shouldFlushTextBoxBeforeExternalChange(
             currentObjects: pageObjects,
@@ -309,8 +362,12 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         private var lastAppliedToolState: DrawingToolState?
         private var lastHandledUndoTriggerCount: Int = 0
         private var lastHandledRedoTriggerCount: Int = 0
+        /// Display scale × zoom the page layers currently render at.
+        private(set) var currentRenderScale: CGFloat = 0
+        private var lastPaperType: PaperType?
         private var hasAppliedInitialZoom = false
         private var isTrackingFitWidth = true
+        private var lastViewportWidth: CGFloat = 0
         private var pendingTransitionSubtype: CATransitionSubtype?
         private var dragStartWasAtLeftEdge = false
         private var dragStartWasAtRightEdge = false
@@ -351,6 +408,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 objects: parent.pageObjects,
                 selectedObjectID: parent.selectedObjectID,
                 isInteractive: interactive,
+                renderScale: max(min(currentRenderScale, 6), 2), // capped: full-page raster at max zoom would be huge
                 textBoxUndoBridge: textBoxUndoBridge,
                 assetDataProvider: parent.assetDataProvider,
                 onSelectObject: { [weak self] selectedID in
@@ -428,7 +486,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         private func handleLassoLoopCompleted(_ polygon: LassoPolygon) {
             guard let canvasView else { return }
             let strokes = canvasView.drawing.strokes
-            let strokeSamples: [[CGPoint]] = strokes.map { samplePoints(from: $0.path, maxSamples: 32) }
+            let strokeSamples: [[CGPoint]] = strokes.map { samplePoints(from: $0.path, maxSamples: 32).map(pagePoint(fromCanvasPoint:)) }
             let hitStrokeIndices = polygon.selectedStrokeIndices(from: strokeSamples)
             let hitObjectIDs = polygon.selectedObjectIDs(from: parent.pageObjects)
 
@@ -447,7 +505,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
             var combinedBounds: CGRect = .null
             for idx in hitStrokeIndices where idx < strokes.count {
-                combinedBounds = combinedBounds.union(strokes[idx].renderBounds)
+                combinedBounds = combinedBounds.union(pageRect(fromCanvasRect: strokes[idx].renderBounds))
             }
             for obj in parent.pageObjects where hitObjectIDs.contains(obj.id) {
                 combinedBounds = combinedBounds.union(obj.rotatedBoundingBox())
@@ -474,7 +532,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             let oldObjects = parent.pageObjects
 
             if !selection.strokeIndices.isEmpty {
-                let transform = CGAffineTransform(translationX: delta.width, y: delta.height)
+                let transform = CGAffineTransform(translationX: delta.width * PencilCanvasScrollView.canvasScaleFactor, y: delta.height * PencilCanvasScrollView.canvasScaleFactor)
                 var updatedStrokes = oldDrawing.strokes
                 for idx in selection.strokeIndices where idx < updatedStrokes.count {
                     updatedStrokes[idx].transform = updatedStrokes[idx].transform.concatenating(transform)
@@ -506,8 +564,8 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             var strokeBounds: CGRect?
             if !selectedStrokes.isEmpty {
                 let subDrawing = PKDrawing(strokes: selectedStrokes)
-                strokeData = subDrawing.dataRepresentation()
-                strokeBounds = subDrawing.bounds
+                strokeData = pageSpaceData(fromCanvasDrawing: subDrawing)
+                strokeBounds = pageRect(fromCanvasRect: subDrawing.bounds)
             }
 
             parent.onCopyLassoPayload(strokeData, strokeBounds, selection.objectIDs)
@@ -557,8 +615,8 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             guard !selectedStrokes.isEmpty else { return }
 
             let subDrawing = PKDrawing(strokes: selectedStrokes)
-            let bounds = subDrawing.bounds.insetBy(dx: -4, dy: -4)
-            let subData = subDrawing.dataRepresentation()
+            let bounds = pageRect(fromCanvasRect: subDrawing.bounds).insetBy(dx: -4, dy: -4)
+            let subData = pageSpaceData(fromCanvasDrawing: subDrawing)
 
             // Remove the converted strokes from the raw ink layer
             let survivingStrokes = strokes.enumerated().compactMap { idx, stroke in
@@ -579,13 +637,13 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             guard !selectedStrokes.isEmpty else { return }
 
             let subDrawing = PKDrawing(strokes: selectedStrokes)
-            let bounds = subDrawing.bounds.insetBy(dx: -4, dy: -4)
-            let subData = subDrawing.dataRepresentation()
+            let bounds = pageRect(fromCanvasRect: subDrawing.bounds).insetBy(dx: -4, dy: -4)
+            let subData = pageSpaceData(fromCanvasDrawing: subDrawing)
 
             let lightTraits = UITraitCollection(userInterfaceStyle: .light)
             var previewPNG: Data?
             lightTraits.performAsCurrent {
-                let img = subDrawing.image(from: bounds, scale: 2.0)
+                let img = subDrawing.image(from: subDrawing.bounds.insetBy(dx: -4 * PencilCanvasScrollView.canvasScaleFactor, dy: -4 * PencilCanvasScrollView.canvasScaleFactor), scale: 2.0 / PencilCanvasScrollView.canvasScaleFactor)
                 previewPNG = img.pngData()
             }
 
@@ -738,52 +796,106 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         func handleViewportSizeChanged(_ viewportSize: CGSize) {
             guard let scrollView, viewportSize.width > 100, viewportSize.height > 100 else { return }
 
-            let fitPage = PageGeometry.fitWholePageZoomScale(forViewportSize: viewportSize)
-            scrollView.minimumZoomScale = min(0.85, fitPage)
+            // Editing minimum zoom is fit-width for the current width.
+            let minimum = PageGeometry.editingMinimumZoomScale(forViewportWidth: viewportSize.width)
+            scrollView.minimumZoomScale = PencilCanvasScrollView.scrollZoom(forEffectiveZoom: minimum)
 
             if !hasAppliedInitialZoom {
                 hasAppliedInitialZoom = true
                 isTrackingFitWidth = true
-                let initialScale = PageGeometry.defaultInitialZoomScale(forViewportSize: viewportSize)
-                applyZoomScaleAndScrollToTop(initialScale, on: scrollView, animated: false)
-            } else if isTrackingFitWidth {
-                let targetScale = PageGeometry.defaultInitialZoomScale(forViewportSize: viewportSize)
-                if abs(scrollView.zoomScale - targetScale) > 0.01 {
-                    scrollView.setZoomScale(targetScale, animated: true)
+                applyZoomScaleAndScrollToTop(minimum, on: scrollView, animated: false)
+            } else {
+                let targetScale = PageGeometry.zoomScaleAfterResize(
+                    currentZoom: PencilCanvasScrollView.effectiveZoom(forScrollZoom: scrollView.zoomScale),
+                    previousViewportWidth: lastViewportWidth,
+                    newViewportWidth: viewportSize.width
+                )
+                isTrackingFitWidth = abs(targetScale - minimum) < 0.02
+                if abs(PencilCanvasScrollView.effectiveZoom(forScrollZoom: scrollView.zoomScale) - targetScale) > 0.01 {
+                    scrollView.setZoomScale(PencilCanvasScrollView.scrollZoom(forEffectiveZoom: targetScale), animated: true)
                     scrollView.centerPageContainer()
                 }
+                updateRenderScale(for: targetScale, in: scrollView)
             }
+            lastViewportWidth = viewportSize.width
         }
 
         private func applyZoomScaleAndScrollToTop(_ scale: CGFloat, on scrollView: CenteringScrollView, animated: Bool) {
-            let clamped = min(max(scale, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
-            scrollView.setZoomScale(clamped, animated: animated)
+            let minimumEffective = PencilCanvasScrollView.effectiveZoom(forScrollZoom: scrollView.minimumZoomScale)
+            let clamped = min(max(scale, minimumEffective), PencilCanvasScrollView.maximumZoomScale)
+            scrollView.setZoomScale(PencilCanvasScrollView.scrollZoom(forEffectiveZoom: clamped), animated: animated)
             scrollView.centerPageContainer()
             let topOffset = CGPoint(
                 x: -scrollView.contentInset.left,
                 y: -scrollView.contentInset.top
             )
             scrollView.setContentOffset(topOffset, animated: animated)
-            updatePaperRenderScale(for: clamped, in: scrollView)
+            updateRenderScale(for: clamped, in: scrollView)
         }
 
-        private func updatePaperRenderScale(for zoomScale: CGFloat, in scrollView: UIScrollView) {
+        /// Raster scale for the SwiftUI page layers at the current
+        /// effective zoom: display scale × zoom. Live ink needs no
+        /// such help any more — the canvas is built at max-zoom size
+        /// (see `canvasScaleFactor`), so PencilKit renders vector
+        /// strokes natively at that size and zooming only ever
+        /// scales ink *down* from its rendered resolution.
+        func updateRenderScale(for zoomScale: CGFloat, in scrollView: UIScrollView) {
             let screenScale = scrollView.window?.screen.scale ?? UIScreen.main.scale
-            let clampedZoom = min(max(zoomScale, 1.0), PencilCanvasScrollView.maximumZoomScale)
+            let clampedZoom = min(max(zoomScale, 0.1), PencilCanvasScrollView.maximumZoomScale)
             let effectiveScale = screenScale * clampedZoom
+            let scaleChanged = abs(effectiveScale - currentRenderScale) > 0.01
+            currentRenderScale = effectiveScale
 
-            if let paperView = paperHostingController?.view {
-                paperView.contentScaleFactor = effectiveScale
-                paperView.setNeedsDisplay()
+            // Paper: only swap the root view when something it
+            // depends on actually changed, so unrelated SwiftUI
+            // updates don't redraw (and flicker) the rules.
+            if scaleChanged || lastPaperType != parent.paperType {
+                lastPaperType = parent.paperType
+                if let paperView = paperHostingController?.view {
+                    // Paper is in A4 page points under a
+                    // canvasScaleFactor transform (like objects), so
+                    // its raster scale is display x zoom, capped.
+                    Self.applyContentScaleFactor(min(effectiveScale, 6), to: paperView)
+                }
+                paperHostingController?.rootView = PaperBackgroundView(
+                    paperType: parent.paperType,
+                    displayScale: min(effectiveScale, 6)
+                )
             }
-            paperHostingController?.rootView = PaperBackgroundView(
-                paperType: parent.paperType,
-                displayScale: effectiveScale
-            )
 
             if let objectsView = objectsHostingController?.view {
-                objectsView.contentScaleFactor = effectiveScale
-                objectsView.setNeedsDisplay()
+                // Page-coordinate overlay under a scale transform;
+                // cap raster scale for memory at extreme zoom.
+                Self.applyContentScaleFactor(min(effectiveScale, 6), to: objectsView)
+            }
+            if scaleChanged {
+                // Stroke-group objects are rasterised images; rebuild
+                // them at the new scale instead of magnifying the old.
+                objectsHostingController?.rootView = makeObjectsOverlayView()
+            }
+
+            if let lassoView = lassoHostingController?.view {
+                Self.applyContentScaleFactor(min(effectiveScale, 6), to: lassoView)
+            }
+        }
+
+        /// Sets `contentScaleFactor` on a view, optionally recursing
+        /// into subviews (PencilKit renders ink in internal subviews,
+        /// so setting it on the canvas alone does not reach the ink
+        /// layers).
+        private static func applyContentScaleFactor(
+            _ scale: CGFloat,
+            to view: UIView,
+            recursively: Bool = false
+        ) {
+            if abs(view.contentScaleFactor - scale) > 0.01 {
+                view.contentScaleFactor = scale
+                view.setNeedsDisplay()
+            }
+            if recursively {
+                for subview in view.subviews {
+                    applyContentScaleFactor(scale, to: subview, recursively: true)
+                }
             }
         }
 
@@ -801,16 +913,16 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 switch state.activeTool {
                 case .pen:
                     let color = state.penColor.pencilKitInkColor(opacity: state.penOpacity)
-                    pkTool = PKInkingTool(.monoline, color: color, width: state.penWidth)
+                    pkTool = PKInkingTool(.monoline, color: color, width: state.penWidth * PencilCanvasScrollView.canvasScaleFactor)
                 case .highlighter:
                     let color = state.highlighterColor.pencilKitInkColor(opacity: state.highlighterOpacity)
-                    pkTool = PKInkingTool(.marker, color: color, width: state.highlighterWidth)
+                    pkTool = PKInkingTool(.marker, color: color, width: state.highlighterWidth * PencilCanvasScrollView.canvasScaleFactor)
                 case .eraser:
                     switch state.eraserMode {
                     case .object:
                         pkTool = PKEraserTool(.vector)
                     case .pixel:
-                        pkTool = PKEraserTool(.bitmap, width: state.eraserWidth)
+                        pkTool = PKEraserTool(.bitmap, width: state.eraserWidth * PencilCanvasScrollView.canvasScaleFactor)
                     }
                 }
                 canvasView.tool = pkTool
@@ -832,8 +944,10 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             if !canvasView.isRulerActive {
                 canvasView.isRulerActive = true
             }
-            let zoomScale = max(scrollView?.zoomScale ?? 1.0, 1.0)
-            let targetScale = PencilCanvasScrollView.rulerScaleFactor / sqrt(zoomScale)
+            let effectiveZoom = max(PencilCanvasScrollView.effectiveZoom(forScrollZoom: scrollView?.zoomScale ?? 0.2), 1.0)
+            // Canvas points are canvasScaleFactor x page points, so
+            // the ruler needs the same factor to keep its old size.
+            let targetScale = PencilCanvasScrollView.canvasScaleFactor * PencilCanvasScrollView.rulerScaleFactor / sqrt(effectiveZoom)
             Self.scaleRulerSubviews(in: canvasView, scale: targetScale)
         }
 
@@ -862,7 +976,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                     canvasView.undoManager?.undo()
                     if canvasView.drawing != previousDrawingSnapshot {
                         previousDrawingSnapshot = canvasView.drawing
-                        parent.onDrawingChanged(canvasView.drawing.dataRepresentation())
+                        parent.onDrawingChanged(pageSpaceData(fromCanvasDrawing: canvasView.drawing))
                     }
                     notifyUndoState(for: canvasView)
                 }
@@ -874,7 +988,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                     canvasView.undoManager?.redo()
                     if canvasView.drawing != previousDrawingSnapshot {
                         previousDrawingSnapshot = canvasView.drawing
-                        parent.onDrawingChanged(canvasView.drawing.dataRepresentation())
+                        parent.onDrawingChanged(pageSpaceData(fromCanvasDrawing: canvasView.drawing))
                     }
                     notifyUndoState(for: canvasView)
                 }
@@ -940,8 +1054,12 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             if let data, let decoded = try? PKDrawing(data: data) {
                 // Snap legacy near-black/near-white ink to exact black/white
                 // so PencilKit inverts it in Dark Mode instead of leaving it
-                // near-invisible on dark paper.
+                // near-invisible on dark paper. Stored drawings are in
+                // A4 page points; the canvas works in scaled points.
                 let adapted = decoded.withAdaptiveMonochromeInk()
+                    .transformed(using: CGAffineTransform(
+                        scaleX: PencilCanvasScrollView.canvasScaleFactor,
+                        y: PencilCanvasScrollView.canvasScaleFactor))
                 canvasView.drawing = adapted
                 previousDrawingSnapshot = adapted
             } else {
@@ -985,20 +1103,21 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         public func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             let viewportWidth = scrollView.bounds.width
             let fitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: viewportWidth)
-            let snapped = PageGeometry.snappedZoomScale(scale, fitWidthScale: fitWidth)
+            let effectiveScale = PencilCanvasScrollView.effectiveZoom(forScrollZoom: scale)
+            let snapped = PageGeometry.snappedZoomScale(effectiveScale, fitWidthScale: fitWidth)
 
             let finalScale: CGFloat
-            if abs(snapped - scale) > 0.001 {
+            if abs(snapped - effectiveScale) > 0.001 {
                 finalScale = snapped
                 isTrackingFitWidth = true
-                scrollView.setZoomScale(snapped, animated: true)
+                scrollView.setZoomScale(PencilCanvasScrollView.scrollZoom(forEffectiveZoom: snapped), animated: true)
                 (scrollView as? CenteringScrollView)?.centerPageContainer()
             } else {
-                finalScale = scale
-                isTrackingFitWidth = abs(scale - fitWidth) < 0.02
+                finalScale = effectiveScale
+                isTrackingFitWidth = abs(effectiveScale - fitWidth) < 0.02
             }
 
-            updatePaperRenderScale(for: finalScale, in: scrollView)
+            updateRenderScale(for: finalScale, in: scrollView)
             if parent.toolState.isRulerActive {
                 adjustRulerScaleIfNeeded()
             }
@@ -1006,21 +1125,21 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
             guard let scrollView else { return }
-            let fitWidth = PageGeometry.fitWidthZoomScale(forViewportWidth: scrollView.bounds.width)
-            let fitPage = PageGeometry.fitWholePageZoomScale(forViewportSize: scrollView.bounds.size)
+            // Fit-width is the editing minimum, so double-tap toggles
+            // between fit-width and a closer 2x fit-width.
+            let fitWidth = PageGeometry.editingMinimumZoomScale(forViewportWidth: scrollView.bounds.width)
+            let zoomedIn = min(fitWidth * 2, PencilCanvasScrollView.maximumZoomScale)
 
-            if abs(scrollView.zoomScale - fitWidth) > 0.06 {
-                // Snap to Fit-Width
+            if abs(PencilCanvasScrollView.effectiveZoom(forScrollZoom: scrollView.zoomScale) - fitWidth) > 0.06 {
                 isTrackingFitWidth = true
-                scrollView.setZoomScale(fitWidth, animated: true)
+                scrollView.setZoomScale(PencilCanvasScrollView.scrollZoom(forEffectiveZoom: fitWidth), animated: true)
                 scrollView.centerPageContainer()
-                updatePaperRenderScale(for: fitWidth, in: scrollView)
+                updateRenderScale(for: fitWidth, in: scrollView)
             } else {
-                // Toggle down to Fit-Whole-Page
                 isTrackingFitWidth = false
-                scrollView.setZoomScale(fitPage, animated: true)
+                scrollView.setZoomScale(PencilCanvasScrollView.scrollZoom(forEffectiveZoom: zoomedIn), animated: true)
                 scrollView.centerPageContainer()
-                updatePaperRenderScale(for: fitPage, in: scrollView)
+                updateRenderScale(for: zoomedIn, in: scrollView)
             }
         }
 
@@ -1029,7 +1148,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 return false
             }
             if parent.selectedObjectID != nil, isInsideObjectsView, let pageContainerView {
-                if pageContainerView.bounds.contains(pointInPage) || isPointOverSelectedObjectOrToolbar(pointInPage) {
+                if CGRect(origin: .zero, size: PageGeometry.a4Size).contains(pointInPage) || isPointOverSelectedObjectOrToolbar(pointInPage) {
                     // While an object is selected, taps inside page bounds or over handles/toolbar
                     // are handled by PageObjectsOverlayView (controls, handles, inline UITextView, or background tap-to-deselect).
                     return false
@@ -1046,7 +1165,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 } else {
                     isInsideObjectsView = false
                 }
-                let pointInPage = pageContainerView.map { touch.location(in: $0) } ?? .zero
+                let pointInPage = pageContainerView.map { pagePoint(fromCanvasPoint: touch.location(in: $0)) } ?? .zero
                 return shouldSingleFingerTapReceiveTouch(
                     isInsideObjectsView: isInsideObjectsView,
                     pointInPage: pointInPage
@@ -1057,7 +1176,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
 
         @objc func handleSingleFingerTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended, !parent.isLassoModeActive, let pageContainerView else { return }
-            let locationInPage = recognizer.location(in: pageContainerView)
+            let locationInPage = pagePoint(fromCanvasPoint: recognizer.location(in: pageContainerView))
 
             // If an object was selected, tapping empty space deselects it
             if parent.selectedObjectID != nil {
@@ -1126,7 +1245,7 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
         }
 
         private func horizontalEdgeStates(in scrollView: UIScrollView) -> (atLeftEdge: Bool, atRightEdge: Bool) {
-            let scaledPageWidth = PageGeometry.a4Width * scrollView.zoomScale
+            let scaledPageWidth = PageGeometry.a4Width * PencilCanvasScrollView.effectiveZoom(forScrollZoom: scrollView.zoomScale)
             let fitWidthMax = scrollView.bounds.width - (PageGeometry.viewportPadding * 1.5)
 
             // If the page fits horizontally (including Fit-to-Width mode), it is simultaneously at both horizontal edges
@@ -1158,12 +1277,12 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                !priorDrawing.strokes.isEmpty,
                let latestStroke = currentDrawing.strokes.last {
 
-                let newStrokePoints = samplePoints(from: latestStroke.path)
+                let newStrokePoints = samplePoints(from: latestStroke.path).map(pagePoint(fromCanvasPoint:))
                 let existingTargets: [ExistingStrokeTarget] = priorDrawing.strokes.enumerated().map { index, stroke in
                     ExistingStrokeTarget(
                         id: index,
-                        bounds: stroke.renderBounds,
-                        samplePoints: samplePoints(from: stroke.path, maxSamples: 24)
+                        bounds: pageRect(fromCanvasRect: stroke.renderBounds),
+                        samplePoints: samplePoints(from: stroke.path, maxSamples: 24).map(pagePoint(fromCanvasPoint:))
                     )
                 }
 
@@ -1192,8 +1311,17 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
             }
 
             previousDrawingSnapshot = currentDrawing
-            parent.onDrawingChanged(currentDrawing.dataRepresentation())
+            parent.onDrawingChanged(pageSpaceData(fromCanvasDrawing: currentDrawing))
             notifyUndoState(for: canvasView)
+        }
+
+        /// Canvas drawings live in scaled points; everything saved
+        /// or handed out stays in A4 page points.
+        private func pageSpaceData(fromCanvasDrawing drawing: PKDrawing) -> Data {
+            let inverse = 1.0 / PencilCanvasScrollView.canvasScaleFactor
+            return drawing
+                .transformed(using: CGAffineTransform(scaleX: inverse, y: inverse))
+                .dataRepresentation()
         }
 
         private func applyUndoableDrawingReplacement(
@@ -1219,8 +1347,20 @@ public struct PencilCanvasScrollView: UIViewRepresentable {
                 }
             }
             canvasView.undoManager?.setActionName(actionName)
-            parent.onDrawingChanged(newDrawing.dataRepresentation())
+            parent.onDrawingChanged(pageSpaceData(fromCanvasDrawing: newDrawing))
             notifyUndoState(for: canvasView)
+        }
+
+        private func pagePoint(fromCanvasPoint point: CGPoint) -> CGPoint {
+            CGPoint(x: point.x / PencilCanvasScrollView.canvasScaleFactor,
+                    y: point.y / PencilCanvasScrollView.canvasScaleFactor)
+        }
+
+        private func pageRect(fromCanvasRect rect: CGRect) -> CGRect {
+            CGRect(x: rect.origin.x / PencilCanvasScrollView.canvasScaleFactor,
+                   y: rect.origin.y / PencilCanvasScrollView.canvasScaleFactor,
+                   width: rect.width / PencilCanvasScrollView.canvasScaleFactor,
+                   height: rect.height / PencilCanvasScrollView.canvasScaleFactor)
         }
 
         private func samplePoints(from path: PKStrokePath, maxSamples: Int = 96) -> [CGPoint] {
@@ -1254,7 +1394,7 @@ final class CenteringScrollView: UIScrollView {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === panGestureRecognizer, let isTouchOverSelectedObject, let pageContainerView {
-            let pointInPage = gestureRecognizer.location(in: pageContainerView)
+            let pointInPage = CGPoint(x: gestureRecognizer.location(in: pageContainerView).x / PencilCanvasScrollView.canvasScaleFactor, y: gestureRecognizer.location(in: pageContainerView).y / PencilCanvasScrollView.canvasScaleFactor)
             if isTouchOverSelectedObject(pointInPage) {
                 return false
             }
@@ -1264,7 +1404,7 @@ final class CenteringScrollView: UIScrollView {
 
     override func touchesShouldCancel(in view: UIView) -> Bool {
         if let pageContainerView, let isTouchOverSelectedObject {
-            let pointInPage = panGestureRecognizer.location(in: pageContainerView)
+            let pointInPage = CGPoint(x: panGestureRecognizer.location(in: pageContainerView).x / PencilCanvasScrollView.canvasScaleFactor, y: panGestureRecognizer.location(in: pageContainerView).y / PencilCanvasScrollView.canvasScaleFactor)
             if isTouchOverSelectedObject(pointInPage) {
                 return false
             }
@@ -1304,6 +1444,19 @@ final class CenteringScrollView: UIScrollView {
 /// (e.g. top-edge rotate handles sticking out above `y = 0`) when an object is selected.
 private final class PageContainerView: UIView {
     weak var objectsView: UIView?
+    weak var paperView: UIView?
+    weak var lassoView: UIView?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Re-pin the transformed SwiftUI layers to the container
+        // centre on every layout (rotation, sidebar show/hide) so
+        // none can drift or shrink to a stale frame.
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        paperView?.center = centre
+        objectsView?.center = centre
+        lassoView?.center = centre
+    }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let hit = super.hitTest(point, with: event) {

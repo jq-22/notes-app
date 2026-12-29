@@ -20,9 +20,12 @@ public struct LibraryHomeView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("Notes.librarySortOrder") private var sortOrderRaw: String = NotebookSortOrder.dateEdited.rawValue
+    @AppStorage(AppearancePreference.defaultsKey)
+    private var appearanceRaw: String = AppearancePreference.system.rawValue
     @State private var destination: Destination = .library
     @State private var searchText: String = ""
     @State private var isNewNotebookPresented: Bool = false
+    @State private var coverEditorNotebook: Notebook?
     @State private var isSearchExpanded: Bool = false
     @FocusState private var searchFocused: Bool
 
@@ -85,6 +88,9 @@ public struct LibraryHomeView: View {
                 isNewNotebookPresented = false
                 onOpenNotebook(notebook.id)
             }
+        }
+        .sheet(item: $coverEditorNotebook) { notebook in
+            CoverEditorSheet(viewModel: viewModel, notebook: notebook)
         }
     }
 
@@ -370,6 +376,11 @@ public struct LibraryHomeView: View {
         } label: {
             Label("Rename Notebook", systemImage: "pencil")
         }
+        Button {
+            coverEditorNotebook = notebook
+        } label: {
+            Label("Edit Cover", systemImage: "scribble")
+        }
         Menu {
             ForEach(PaperType.allCases) { paper in
                 Button {
@@ -461,9 +472,31 @@ public struct LibraryHomeView: View {
                 .padding(.bottom, Theme.Spacing.large)
 
             Form {
+                Section("Appearance") {
+                    Picker("Appearance", selection: $appearanceRaw) {
+                        ForEach(AppearancePreference.allCases) { appearance in
+                            Text(appearance.displayName).tag(appearance.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
                 Section("Writing") {
                     Toggle("Scribble to Erase", isOn: $viewModel.isScribbleToEraseEnabled)
                         .toggleStyle(.monochrome)
+                }
+                Section("Pen") {
+                    penPresetSteppers
+                }
+                Section("Highlighter") {
+                    presetSteppers(
+                        tool: .highlighter,
+                        range: DrawingToolState.highlighterWidthRange,
+                        step: 1
+                    )
+                }
+                Section("Rubber") {
+                    presetSteppers(tool: .eraser, range: DrawingToolState.eraserWidthRange, step: 1)
                 }
                 Section("Library") {
                     Picker("Sort", selection: $sortOrderRaw) {
@@ -474,6 +507,77 @@ public struct LibraryHomeView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+        }
+    }
+
+    /// Three editable preset values (S / M / L) for one tool.
+    @ViewBuilder
+    private func presetSteppers(
+        tool: DrawingToolKind,
+        range: ClosedRange<CGFloat>,
+        step: CGFloat
+    ) -> some View {
+        ForEach(Array(viewModel.toolSizePresets.sizes(for: tool).enumerated()), id: \.offset) { index, size in
+            Stepper(
+                value: Binding(
+                    get: { viewModel.toolSizePresets.sizes(for: tool)[index] },
+                    set: { viewModel.toolSizePresets.setSize($0, for: tool, at: index) }
+                ),
+                in: range,
+                step: step
+            ) {
+                HStack {
+                    Text(["S", "M", "L"][index])
+                    Spacer()
+                    Text("\(size == size.rounded() ? String(Int(size)) : String(format: "%.1f", size)) pt")
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .monospacedDigit()
+                }
+            }
+        }
+    }
+
+    /// Pen presets step by 0.1 pt from 0.1 to 2.0, then by 1 pt, so
+    /// they get − value + buttons instead of a fixed-step Stepper.
+    @ViewBuilder
+    private var penPresetSteppers: some View {
+        ForEach(Array(viewModel.toolSizePresets.sizes(for: .pen).enumerated()), id: \.offset) { index, size in
+            HStack {
+                Text(["S", "M", "L"][index])
+                Spacer()
+                Button {
+                    viewModel.toolSizePresets.setSize(
+                        DrawingToolState.penWidthSteppingDown(from: size),
+                        for: .pen,
+                        at: index
+                    )
+                } label: {
+                    Image(systemName: "minus")
+                        .frame(width: 36, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(size <= DrawingToolState.widthRange.lowerBound)
+                .accessibilityLabel("Decrease pen preset \(["S", "M", "L"][index])")
+                Text("\(size == size.rounded() ? String(Int(size)) : String(format: "%.1f", size)) pt")
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .monospacedDigit()
+                    .frame(width: 52)
+                Button {
+                    viewModel.toolSizePresets.setSize(
+                        DrawingToolState.penWidthSteppingUp(from: size),
+                        for: .pen,
+                        at: index
+                    )
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 36, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(size >= DrawingToolState.widthRange.upperBound)
+                .accessibilityLabel("Increase pen preset \(["S", "M", "L"][index])")
+            }
         }
     }
 }
@@ -489,8 +593,12 @@ private struct NotebookCoverView: View {
 
     var body: some View {
         // No captions below the cover: the name is printed on the front
-        // cover itself (covers become drawable in a later stage).
-        NotebookCoverArt(style: notebook.coverStyle, title: notebook.title)
+        // cover itself, over any user-drawn cover ink.
+        ZStack {
+            NotebookCoverArt(style: notebook.coverStyle)
+            NotebookCoverDrawingView(data: notebook.coverDrawingData)
+            NotebookCoverTitleView(title: notebook.title)
+        }
             .aspectRatio(Theme.Metrics.coverAspectRatio, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .background(Theme.Ink.surface.opacity(0.65))
@@ -512,9 +620,11 @@ private struct NotebookCoverView: View {
 
 }
 
-/// Cover artwork shared by the library grid and the creation-sheet previews.
-/// `title` is printed on the front cover; previews pass nil.
-private struct NotebookCoverArt: View {
+/// Cover artwork shared by the library grid, creation-sheet previews
+/// and the cover editor. `title` is printed on the front cover;
+/// callers layering drawn ink pass nil and overlay
+/// `NotebookCoverTitleView` above the ink instead.
+struct NotebookCoverArt: View {
     let style: NotebookCoverStyle
     var title: String? = nil
 
@@ -609,22 +719,39 @@ private struct NotebookCoverArt: View {
                 }
                 // Name printed on the front cover.
                 if let title {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(.headline, design: .default).weight(.semibold))
-                        .foregroundStyle(Theme.Ink.primary)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                    Rectangle()
-                        .fill(Theme.Ink.primary.opacity(0.55))
-                        .frame(width: w * 0.34, height: 1.5)
-                }
-                .padding(.leading, w * 0.18)
-                .padding(.trailing, w * 0.10)
-                .padding(.top, h * 0.10)
+                    NotebookCoverTitleView(title: title)
                 }
             }
         }
+    }
+}
+
+/// Notebook name printed on the front cover, sized to the cover so
+/// it reads the same in the grid and the large editor preview.
+/// Never intercepts touches: in the editor it sits over the canvas.
+struct NotebookCoverTitleView: View {
+    let title: String
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: min(max(w * 0.09, 15), 30), weight: .semibold))
+                    .foregroundStyle(Theme.Ink.primary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                Rectangle()
+                    .fill(Theme.Ink.primary.opacity(0.55))
+                    .frame(width: w * 0.34, height: 1.5)
+            }
+            .padding(.leading, w * 0.18)
+            .padding(.trailing, w * 0.10)
+            .padding(.top, h * 0.10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
     }
 }
 

@@ -89,6 +89,15 @@ public final class LibraryViewModel {
         }
     }
 
+    /// Three preset sizes per writing tool + rubber (Stage 2), edited in
+    /// Settings, quick-selected in the tool popovers, persisted in
+    /// UserDefaults.
+    public var toolSizePresets: ToolSizePresets {
+        didSet {
+            toolSizePresets.save()
+        }
+    }
+
     /// Monotonically incremented each time a page's drawing data is saved so sidebar thumbnails refresh.
     public private(set) var drawingRevisionByPageID: [UUID: Int] = [:]
 
@@ -120,6 +129,7 @@ public final class LibraryViewModel {
         } else {
             self.toolState = DrawingToolState()
         }
+        self.toolSizePresets = ToolSizePresets.load()
         if loadImmediately {
             loadFromStore()
         }
@@ -371,6 +381,14 @@ public final class LibraryViewModel {
     public func setNotebookCoverStyle(id notebookID: UUID, to style: NotebookCoverStyle) {
         guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
         notebooks[index].setCoverStyle(style)
+        saveNow()
+    }
+
+    /// Saves the user-drawn front-cover ink (`PKDrawing` data in the
+    /// fixed cover coordinate space; nil clears it) and persists.
+    public func setNotebookCoverDrawing(id notebookID: UUID, data: Data?) {
+        guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return }
+        notebooks[index].setCoverDrawingData(data)
         saveNow()
     }
 
